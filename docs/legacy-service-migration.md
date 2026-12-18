@@ -8,7 +8,9 @@ The Flowpilot baseline is `3694bc5a68a748fa5dc0b2da5748ee2ccb4aad37` plus the wo
 
 Sources for the inventory are the [original service registry](/root/legacypilot/selfdrive/manager/process_config.py:44), [native Android registry](/root/legacypilot/android_native/cpp/android/pipeline.cpp:95), [native service inventory](/root/legacypilot/android_native/MANAGER_INVENTORY.md), [Flowpilot manager registry](/root/flowpilot/selfdrive/manager/process_config.py:20), and [Flowpilot Android service declarations](/root/flowpilot/flowy/buildozer.spec:64).
 
-## First implementation checkpoint
+## Previous implementation checkpoint
+
+The service changes from this checkpoint were reverted on this branch. The checklist remains open.
 
 - Flowpilot’s Android Python launcher packages the LegacyPilot lateral and longitudinal planner paths, longitudinal controller state machine, radar fusion, and shared calibration logic. The Android calibration reset remains connected. The port also reinstates control settings used by the migrated longitudinal path, adds the Android `clocksd` entry point, and applies LegacyPilot’s oversized-message handling to Android logging.
 - Host fixtures compared six longitudinal state transitions, radar fusion, seven frames through both native MPC solvers, and 550 calibration samples with the original Python implementations. The fixtures use the same compiled solver models on both sides. Vehicle interfaces, car-specific CAN commands, and other rows below still need their own evidence.

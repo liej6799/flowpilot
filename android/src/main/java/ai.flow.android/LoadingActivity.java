@@ -3,7 +3,6 @@ package ai.flow.android;
 import ai.flow.R;
 import ai.flow.common.ParamsInterface;
 import ai.flow.openpilot.ServiceCalibrationd;
-import ai.flow.openpilot.ServiceClocksd;
 import ai.flow.openpilot.ServiceControlsd;
 import ai.flow.openpilot.ServiceDebugd;
 import ai.flow.openpilot.ServiceFlowreset;
@@ -117,8 +116,6 @@ public class LoadingActivity extends AppCompatActivity {
                 ServiceLogmessaged.start(getApplication().getApplicationContext(), "");
                 ServiceThermald.prepare(getApplication().getApplicationContext());
                 ServiceThermald.start(getApplication().getApplicationContext(), "");
-                ServiceClocksd.prepare(getApplication().getApplicationContext());
-                ServiceClocksd.start(getApplication().getApplicationContext(), "");
 
                 ServiceDebugd.prepare(getApplication().getApplicationContext());
                 ServiceDebugd.start(getApplication().getApplicationContext(), "");

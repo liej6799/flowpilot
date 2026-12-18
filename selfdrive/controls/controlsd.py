@@ -110,15 +110,15 @@ class Controls:
     self.joystick_mode = self.params.get_bool("JoystickDebugMode") or self.CP.notCar
 
     # set alternative experiences from parameters
-    self.disengage_on_accelerator = False # self.params.get_bool("DisengageOnAccelerator")
+    self.disengage_on_accelerator = self.params.get_bool("DisengageOnAccelerator")
     self.CP.alternativeExperience = 0
     if not self.disengage_on_accelerator:
       self.CP.alternativeExperience |= ALTERNATIVE_EXPERIENCE.DISABLE_DISENGAGE_ON_GAS
 
     # read params
-    self.is_metric = False #self.params.get_bool("IsMetric")
-    self.is_ldw_enabled = False #self.params.get_bool("IsLdwEnabled")
-    passive = False # self.params.get_bool("Passive") or not flowpilot_enabled_toggle
+    self.is_metric = self.params.get_bool("IsMetric")
+    self.is_ldw_enabled = self.params.get_bool("IsLdwEnabled")
+    passive = self.params.get_bool("Passive")
 
     # detect sound card presence and ensure successful init
     sounds_available = True # TODO HARDWARE.get_sound_card_online()
@@ -456,7 +456,7 @@ class Controls:
           else:
             self.state = State.enabled
           self.current_alert_types.append(ET.ENABLE)
-          #self.v_cruise_helper.initialize_v_cruise(CS, self.experimental_mode) # phr00t fork
+          self.v_cruise_helper.initialize_v_cruise(CS, self.experimental_mode)
 
     # Check if flowpilot is engaged and actuators are enabled
     self.enabled = self.state in ENABLED_STATES
@@ -481,8 +481,6 @@ class Controls:
     CC.longActive = self.enabled and not self.events.any(ET.OVERRIDE_LONGITUDINAL) and self.CP.openpilotLongitudinalControl
 
     actuators = CC.actuators
-    actuators.longControlState = self.LoC.long_control_state
-
     # Enable blinkers while lane changing
     if self.sm['lateralPlan'].laneChangeState != LaneChangeState.off:
       CC.leftBlinker = self.sm['lateralPlan'].laneChangeDirection == LaneChangeDirection.left
@@ -502,7 +500,7 @@ class Controls:
       # accel PID loop
       pid_accel_limits = self.CI.get_pid_accel_limits(self.CP, CS.vEgo, self.v_cruise_helper.v_cruise_kph * CV.KPH_TO_MS)
       t_since_plan = (self.sm.frame - self.sm.rcv_frame['longitudinalPlan']) * DT_CTRL
-      actuators.accel = self.LoC.update(True, CS, long_plan, pid_accel_limits, t_since_plan)
+      actuators.accel = self.LoC.update(CC.longActive, CS, long_plan, pid_accel_limits, t_since_plan)
 
       # Steering PID loop and lateral MPC
       self.desired_curvature, self.desired_curvature_rate = get_lag_adjusted_curvature(self.CP, CS.vEgo,
@@ -553,6 +551,7 @@ class Controls:
         print(f"actuators.{p} not finite {actuators.to_dict()}")
         setattr(actuators, p, 0.0)
 
+    actuators.longControlState = self.LoC.long_control_state
     return CC, lac_log
 
   def publish_logs(self, CS, start_time, CC, lac_log):
@@ -719,6 +718,8 @@ class Controls:
 
   def step(self):
     start_time = sec_since_boot()
+    self.is_metric = self.params.get_bool("IsMetric")
+    self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
 
     # Sample data from sockets and get a carState
     CS = self.data_sample()

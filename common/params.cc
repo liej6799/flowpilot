@@ -84,6 +84,7 @@ std::unordered_map<std::string, uint32_t> keys = {
     {"JoystickDebugMode", CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_OFF},   
     {"ExperimentalLongitudinalEnabled", PERSISTENT}, 
     {"ExperimentalMode", PERSISTENT},   
+    {"LongitudinalPersonality", PERSISTENT},
     {"Offroad_BadNvme", CLEAR_ON_MANAGER_START},
     {"Offroad_CarUnrecognized", CLEAR_ON_MANAGER_START | CLEAR_ON_IGNITION_ON},
     {"Offroad_ConnectivityNeeded", CLEAR_ON_MANAGER_START},

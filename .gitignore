@@ -69,6 +69,7 @@ gradle-app.setting
 
 ## Android:
 android/gen/
+/flowy/.buildozer/
 local.properties
 com_crashlytics_export_strings.xml
 

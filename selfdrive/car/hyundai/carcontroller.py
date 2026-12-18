@@ -1,14 +1,14 @@
 from cereal import car
 from common.conversions import Conversions as CV
 from common.numpy_fast import clip
-from common.realtime import DT_CTRL
+from flowpilot_compat.realtime import DT_CTRL
 from opendbc.can.packer import CANPacker
-from common.params import Params, put_nonblocking
+from flowpilot_compat.params import Params, put_nonblocking
 from selfdrive.car import apply_driver_steer_torque_limits
 from selfdrive.car.hyundai import hyundaicanfd, hyundaican
 from selfdrive.car.hyundai.hyundaicanfd import CanBus
 from selfdrive.car.hyundai.values import HyundaiFlags, Buttons, CarControllerParams, CANFD_CAR, CAR
-from common.logger import sLogger
+from flowpilot_compat.logger import sLogger
 import numpy as np
 from common.numpy_fast import interp
 import statistics

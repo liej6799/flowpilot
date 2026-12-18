@@ -1,4 +1,4 @@
-from common.params import Params
+from flowpilot_compat.params import Params
 import cereal.messaging as messaging
 
 p = Params()

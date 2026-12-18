@@ -42,7 +42,7 @@ android {
         }
 
         // set app version
-        versionName = rootProject.file('common/version.h').text.split("\"")[1].trim()
+        versionName = project(':common').file('version.h').text.split("\"")[1].trim()
     }
 
 

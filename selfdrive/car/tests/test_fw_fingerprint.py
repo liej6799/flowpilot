@@ -7,7 +7,7 @@ from parameterized import parameterized
 import threading
 
 from cereal import car
-from common.params import Params
+from flowpilot_compat.params import Params
 from selfdrive.car.car_helpers import interfaces
 from selfdrive.car.fingerprints import FW_VERSIONS
 from selfdrive.car.fw_versions import FW_QUERY_CONFIGS, VERSIONS, match_fw_to_car, get_fw_versions

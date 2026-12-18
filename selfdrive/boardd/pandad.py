@@ -8,12 +8,12 @@ from typing import List, NoReturn
 from functools import cmp_to_key
 
 from panda import Panda, PandaDFU, FW_PATH
-from common.basedir import BASEDIR
-from common.params import Params
+from flowpilot_compat.basedir import BASEDIR
+from flowpilot_compat.params import Params
 from system.hardware import HARDWARE
 from system.swaglog import cloudlog
 
-from common.system import is_android, is_android_rooted
+from flowpilot_compat.system import is_android, is_android_rooted
 
 
 def get_expected_signature(panda: Panda) -> bytes:

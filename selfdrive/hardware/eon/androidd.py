@@ -5,7 +5,7 @@ import psutil
 from typing import Optional
 
 import cereal.messaging as messaging
-from common.realtime import set_core_affinity, set_realtime_priority
+from flowpilot_compat.realtime import set_core_affinity, set_realtime_priority
 from selfdrive.swaglog import cloudlog
 
 

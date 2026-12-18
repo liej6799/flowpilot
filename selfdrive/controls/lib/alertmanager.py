@@ -5,8 +5,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import List, Dict, Optional
 
-from common.basedir import BASEDIR
-from common.params import Params
+from flowpilot_compat.basedir import BASEDIR
+from flowpilot_compat.params import Params
 from selfdrive.controls.lib.events import Alert
 
 

@@ -1,4 +1,4 @@
-from common.params import Params
+from flowpilot_compat.params import Params
 from cereal.messaging import log
 import numpy as np
 

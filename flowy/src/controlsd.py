@@ -9,7 +9,7 @@ import system.version
 system.version.get_short_branch = lambda x: "Release"
 
 import time
-from common.params import Params
+from flowpilot_compat.params import Params
 params = Params()
 
 from selfdrive.controls.controlsd import main

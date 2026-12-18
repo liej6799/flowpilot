@@ -13,7 +13,7 @@
 
 #include "cereal/messaging/messaging.h"
 #include "cereal/services.h"
-#include "common/params.h"
+#include "flowpilot_compat/params.h"
 #include "common/swaglog.h"
 #include "common/timing.h"
 #include "common/util.h"

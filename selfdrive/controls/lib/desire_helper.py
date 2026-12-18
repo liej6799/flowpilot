@@ -1,7 +1,7 @@
 from cereal import log
 from common.conversions import Conversions as CV
-from common.realtime import DT_MDL
-from common.logger import sLogger
+from flowpilot_compat.realtime import DT_MDL
+from flowpilot_compat.logger import sLogger
 
 LaneChangeState = log.LateralPlan.LaneChangeState
 LaneChangeDirection = log.LateralPlan.LaneChangeDirection

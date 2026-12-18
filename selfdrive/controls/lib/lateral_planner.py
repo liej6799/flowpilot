@@ -1,6 +1,6 @@
 import numpy as np
 import math
-from common.realtime import sec_since_boot, DT_MDL
+from flowpilot_compat.realtime import sec_since_boot, DT_MDL
 from common.numpy_fast import interp
 from system.swaglog import cloudlog
 from selfdrive.controls.lib.lateral_mpc_lib.lat_mpc import LateralMpc
@@ -10,7 +10,7 @@ from selfdrive.controls.lib.drive_helpers import CONTROL_N, MIN_SPEED, get_speed
 from selfdrive.controls.lib.desire_helper import DesireHelper
 import cereal.messaging as messaging
 from cereal import log
-from common.logger import sLogger
+from flowpilot_compat.logger import sLogger
 
 TRAJECTORY_SIZE = 33
 CAMERA_OFFSET = 0.04

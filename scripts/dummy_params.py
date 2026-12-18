@@ -1,4 +1,4 @@
-from common.params import Params
+from flowpilot_compat.params import Params
 from common.transformations.camera import tici_f_focal_length, tici_e_focal_length, eon_f_focal_length,\
                                           eon_f_frame_size, tici_f_frame_size, tici_e_frame_size
 import numpy as np

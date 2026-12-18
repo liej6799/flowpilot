@@ -3,7 +3,7 @@ import subprocess
 import glob
 import hashlib
 import shutil
-from common.basedir import BASEDIR
+from flowpilot_compat.basedir import BASEDIR
 from selfdrive.swaglog import cloudlog
 from common.spinner import Spinner
 import time

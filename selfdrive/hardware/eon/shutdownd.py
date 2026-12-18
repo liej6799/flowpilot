@@ -3,7 +3,7 @@ import os
 import time
 import datetime
 
-from common.params import Params
+from flowpilot_compat.params import Params
 from selfdrive.hardware.eon.hardware import getprop
 from selfdrive.swaglog import cloudlog
 

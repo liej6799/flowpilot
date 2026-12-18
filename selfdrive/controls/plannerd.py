@@ -1,8 +1,8 @@
 # hard-forked from https://github.com/commaai/openpilot/tree/05b37552f3a38f914af41f44ccc7c633ad152a15/selfdrive/controls/plannerd.py
 import cereal.messaging as messaging
 from cereal import car
-from common.params import Params
-from common.realtime import Priority, config_realtime_process
+from flowpilot_compat.params import Params
+from flowpilot_compat.realtime import Priority, config_realtime_process
 from system.swaglog import cloudlog
 from selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from selfdrive.controls.lib.lateral_planner import LateralPlanner

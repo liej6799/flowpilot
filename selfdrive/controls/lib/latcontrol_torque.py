@@ -5,7 +5,7 @@ from common.numpy_fast import interp
 from selfdrive.controls.lib.latcontrol import LatControl
 from selfdrive.controls.lib.pid import PIDController
 from selfdrive.controls.lib.vehicle_model import ACCELERATION_DUE_TO_GRAVITY
-from common.logger import sLogger
+from flowpilot_compat.logger import sLogger
 
 
 # At higher speeds (25+mph) we can assume:

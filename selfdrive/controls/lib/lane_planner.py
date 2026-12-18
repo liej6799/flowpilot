@@ -3,10 +3,10 @@ import numpy as np
 from cereal import log
 from common.filter_simple import FirstOrderFilter
 from common.numpy_fast import interp
-from common.realtime import DT_MDL
+from flowpilot_compat.realtime import DT_MDL
 from system.swaglog import cloudlog
-from common.logger import sLogger
-from common.params import Params
+from flowpilot_compat.logger import sLogger
+from flowpilot_compat.params import Params
 
 TRAJECTORY_SIZE = 33
 # positive numbers go right

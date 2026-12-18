@@ -6,7 +6,7 @@ import sys
 from typing import DefaultDict, Dict
 import unittest
 
-from common.realtime import DT_CTRL
+from flowpilot_compat.realtime import DT_CTRL
 from selfdrive.car.car_helpers import interfaces
 from selfdrive.car.fingerprints import all_known_cars
 from selfdrive.car.interfaces import get_torque_params

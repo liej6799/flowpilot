@@ -14,6 +14,6 @@ project(':launcher').projectDir = file('selfdrive/launcher')
 include ':calibration'
 project(':calibration').projectDir = file('selfdrive/calibration')
 include ':common'
-project(':common').projectDir = file('common')
+project(':common').projectDir = file('flowpilot_compat')
 include ':hardware'
 project(':hardware').projectDir = file('system/hardware')

@@ -22,7 +22,7 @@
 
 #include "cereal/gen/cpp/car.capnp.h"
 #include "cereal/messaging/messaging.h"
-#include "common/params.h"
+#include "flowpilot_compat/params.h"
 #include "common/swaglog.h"
 #include "common/timing.h"
 #include "common/util.h"
@@ -109,7 +109,7 @@ void sync_time(Panda *panda, SyncTimeDir dir) {
 bool safety_setter_thread(std::vector<Panda *> pandas) {
   LOGD("Starting safety setter thread");
 
-  Params p;
+  flowpilot::Params p;
 
   // there should be at least one panda connected
   if (pandas.size() == 0) {
@@ -461,7 +461,7 @@ void send_peripheral_state(PubMaster *pm, Panda *panda) {
 void panda_state_thread(PubMaster *pm, std::vector<Panda *> pandas, bool spoofing_started) {
   util::set_thread_name("boardd_panda_state");
 
-  Params params;
+  flowpilot::Params params;
   SubMaster sm({"controlsState"});
 
   Panda *peripheral_panda = pandas[0];
@@ -495,7 +495,7 @@ void panda_state_thread(PubMaster *pm, std::vector<Panda *> pandas, bool spoofin
     // clear ignition-based params and set new safety on car start
     if (ignition && !ignition_last) {
       LOGW("Clearing for IGNITION ON");
-      params.clearAll(CLEAR_ON_IGNITION_ON);
+      params.clearAll(flowpilot::CLEAR_ON_IGNITION_ON);
       if (!safety_future.valid() || safety_future.wait_for(0ms) == std::future_status::ready) {
         safety_future = std::async(std::launch::async, safety_setter_thread, pandas);
       } else {
@@ -503,7 +503,7 @@ void panda_state_thread(PubMaster *pm, std::vector<Panda *> pandas, bool spoofin
       }
     } else if (!ignition && ignition_last) {
       LOGW("Clearing for IGNITION OFF");
-      params.clearAll(CLEAR_ON_IGNITION_OFF);
+      params.clearAll(flowpilot::CLEAR_ON_IGNITION_OFF);
     }
 
     ignition_last = ignition;

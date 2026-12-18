@@ -2,7 +2,7 @@
 
 #include <cassert>
 
-#include "common/clutil.h"
+#include "flowpilot_compat/clutil.h"
 #include "common/timing.h"
 
 Thneed::Thneed(bool do_clinit, cl_context _context) {

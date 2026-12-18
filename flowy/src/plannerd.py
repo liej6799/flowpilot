@@ -5,7 +5,7 @@ import runpy
 os.environ["BASEDIR"] = "./"
 
 import time
-from common.params import Params
+from flowpilot_compat.params import Params
 params = Params()
 
 from selfdrive.controls.plannerd import main

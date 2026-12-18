@@ -18,9 +18,9 @@
 #include <streambuf>
 #include <time.h>
 
-#include "common/params.h"
+#include "flowpilot_compat/params.h"
 #include "common/swaglog.h"
-#include "common/version.h"
+#include "flowpilot_compat/version.h"
 
 // ***** log metadata *****
 kj::Array<capnp::word> logger_build_init_data() {
@@ -48,7 +48,7 @@ kj::Array<capnp::word> logger_build_init_data() {
   init.setOsVersion(util::read_file("/VERSION"));
 
   // log params
-  auto params = Params();
+  auto params = flowpilot::Params();
   std::map<std::string, std::string> params_map = params.readAll();
 
   init.setGitCommit(params_map["GitCommit"]);
@@ -62,7 +62,7 @@ kj::Array<capnp::word> logger_build_init_data() {
   for (auto& [key, value] : params_map) {
     auto lentry = lparams[j];
     lentry.setKey(key);
-    if ( !(params.getKeyType(key) & DONT_LOG) ) {
+    if ( !(params.getKeyType(key) & flowpilot::DONT_LOG) ) {
       lentry.setValue(capnp::Data::Reader((const kj::byte*)value.data(), value.size()));
     }
     j++;

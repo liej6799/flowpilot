@@ -3,7 +3,7 @@
 #include <cstdlib>
 #include <fstream>
 
-#include "common/params.h"
+#include "flowpilot_compat/params.h"
 #include "common/util.h"
 #include "system/hardware/base.h"
 
@@ -39,6 +39,6 @@ public:
     }
   };
 
-  static bool get_ssh_enabled() { return Params().getBool("SshEnabled"); };
-  static void set_ssh_enabled(bool enabled) { Params().putBool("SshEnabled", enabled); };
+  static bool get_ssh_enabled() { return flowpilot::Params().getBool("SshEnabled"); };
+  static void set_ssh_enabled(bool enabled) { flowpilot::Params().putBool("SshEnabled", enabled); };
 };

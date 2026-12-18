@@ -7,10 +7,10 @@ import subprocess
 import os
 
 import psutil
-from common.params import Params, ParamKeyType
-from common.basedir import BASEDIR
+from flowpilot_compat.params import Params, ParamKeyType
+from flowpilot_compat.basedir import BASEDIR
 from common import system
-from common.path import external_android_storage
+from flowpilot_compat.path import external_android_storage
 import cereal.messaging as messaging
 
 from selfdrive.manager.daemon import Daemon, DaemonSig

@@ -12,9 +12,9 @@ import cereal.messaging as messaging
 from cereal import log
 from common.dict_helpers import strip_deprecated_keys
 from common.filter_simple import FirstOrderFilter
-from common.params import Params
-from common.realtime import DT_TRML, sec_since_boot
-from common.system import is_android, is_android_rooted
+from flowpilot_compat.params import Params
+from flowpilot_compat.realtime import DT_TRML, sec_since_boot
+from flowpilot_compat.system import is_android, is_android_rooted
 from selfdrive.controls.lib.alertmanager import set_offroad_alert
 from system.hardware import HARDWARE
 # from selfdrive.loggerd.config import get_available_percent

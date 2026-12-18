@@ -1,6 +1,6 @@
 import numpy as np
 
-from common.realtime import DT_CTRL
+from flowpilot_compat.realtime import DT_CTRL
 from opendbc.can.packer import CANPacker
 from selfdrive.car.body import bodycan
 from selfdrive.car.body.values import SPEED_FROM_RPM

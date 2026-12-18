@@ -1,4 +1,4 @@
-from common.params import Params, ParamKeyType
+from flowpilot_compat.params import Params, ParamKeyType
 
 params = Params()
 

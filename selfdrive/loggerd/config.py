@@ -1,8 +1,8 @@
 import os
-from common.path import flowpilot_root
+from flowpilot_compat.path import flowpilot_root
 from system.hardware import PC
-from common.path import external_android_storage
-from common.system import is_android
+from flowpilot_compat.path import external_android_storage
+from flowpilot_compat.system import is_android
 
 if os.environ.get('LOG_ROOT', False):
   ROOT = os.environ['LOG_ROOT']

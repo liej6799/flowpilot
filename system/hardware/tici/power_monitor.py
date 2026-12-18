@@ -5,7 +5,7 @@ import datetime
 import numpy as np
 from typing import List
 
-from common.realtime import Ratekeeper
+from flowpilot_compat.realtime import Ratekeeper
 from common.filter_simple import FirstOrderFilter
 
 

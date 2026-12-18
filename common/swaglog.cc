@@ -1,4 +1,3 @@
-// hard-forked from https://github.com/commaai/openpilot/tree/05b37552f3a38f914af41f44ccc7c633ad152a15/selfdrive/common/swaglog.cc
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -6,6 +5,7 @@
 #include "common/swaglog.h"
 
 #include <cassert>
+#include <cstdarg>
 #include <cstring>
 #include <limits>
 #include <mutex>
@@ -16,10 +16,7 @@
 
 #include "common/util.h"
 #include "common/version.h"
-
 #include "system/hardware/hw.h"
-
-#include <android/log.h>
 
 class SwaglogState : public LogState {
  public:
@@ -41,7 +38,7 @@ class SwaglogState : public LogState {
       }
     }
 
-    // flowpilot bindings
+    // openpilot bindings
     char* dongle_id = getenv("DONGLE_ID");
     if (dongle_id) {
       ctx_j["dongle_id"] = dongle_id;
@@ -50,11 +47,11 @@ class SwaglogState : public LogState {
     if (daemon_name) {
       ctx_j["daemon"] = daemon_name;
     }
-    ctx_j["version"] = FLOWPILOT_VERSION;
+    ctx_j["version"] = COMMA_VERSION;
     ctx_j["dirty"] = !getenv("CLEAN");
 
     // device type
-    ctx_j["device"] = "null"; // TODO
+    ctx_j["device"] = Hardware::get_name();
     LogState::initialize();
   }
 };
@@ -65,7 +62,7 @@ uint32_t NO_FRAME_ID = std::numeric_limits<uint32_t>::max();
 
 static void log(int levelnum, const char* filename, int lineno, const char* func, const char* msg, const std::string& log_s) {
   if (levelnum >= s.print_level) {
-    __android_log_print(ANDROID_LOG_INFO, filename, "%s\n", msg);
+    printf("%s: %s\n", filename, msg);
   }
   char levelnum_c = levelnum;
   zmq_send(s.sock, (levelnum_c + log_s).c_str(), log_s.length() + 1, ZMQ_NOBLOCK);
@@ -138,4 +135,3 @@ void cloudlog_te(int levelnum, const char* filename, int lineno, const char* fun
   cloudlog_t_common(levelnum, filename, lineno, func, frame_id, fmt, args);
   va_end(args);
 }
-

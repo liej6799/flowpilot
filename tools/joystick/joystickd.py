@@ -6,9 +6,9 @@ import threading
 from inputs import get_gamepad
 
 import cereal.messaging as messaging
-from common.realtime import Ratekeeper
+from flowpilot_compat.realtime import Ratekeeper
 from common.numpy_fast import interp, clip
-from common.params import Params
+from flowpilot_compat.params import Params
 from tools.lib.kbhit import KBHit
 
 

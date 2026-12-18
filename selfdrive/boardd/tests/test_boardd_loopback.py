@@ -7,7 +7,7 @@ from collections import defaultdict
 
 import cereal.messaging as messaging
 from cereal import car
-from common.params import Params
+from flowpilot_compat.params import Params
 from common.spinner import Spinner
 from common.timeout import Timeout
 from selfdrive.boardd.boardd import can_list_to_can_capnp

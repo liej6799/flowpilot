@@ -660,7 +660,7 @@ void Localizer::determine_gps_mode(double current_time) {
 }
 
 int Localizer::locationd_thread() {
-  ublox_available = Params().getBool("UbloxAvailable", true);
+  ublox_available = flowpilot::Params().getBool("UbloxAvailable", true);
   const char* gps_location_socket;
   if (ublox_available) {
     gps_location_socket = "gpsLocationExternal";
@@ -719,7 +719,7 @@ int Localizer::locationd_thread() {
           "{\"latitude\": %.15f, \"longitude\": %.15f, \"altitude\": %.15f}", posGeo(0), posGeo(1), posGeo(2));
 
         std::thread([] (const std::string gpsjson) {
-          Params().put("LastGPSPosition", gpsjson);
+          flowpilot::Params().put("LastGPSPosition", gpsjson);
         }, lastGPSPosJSON).detach();
       }
       cnt++;

@@ -10,7 +10,7 @@ if __name__ == '__main__':  # generating code
   from third_party.acados.acados_template import AcadosModel, AcadosOcp, AcadosOcpSolver
 else:
   from selfdrive.controls.lib.longitudinal_mpc_lib.c_generated_code.acados_ocp_solver_pyx import AcadosOcpSolverCython  # pylint: disable=no-name-in-module, import-error
-  from common.realtime import sec_since_boot
+  from flowpilot_compat.realtime import sec_since_boot
   from system.swaglog import cloudlog
   from selfdrive.controls.lib.radar_helpers import _LEAD_ACCEL_TAU
 

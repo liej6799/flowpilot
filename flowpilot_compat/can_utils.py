@@ -1,5 +1,5 @@
 from cereal import log
-from common.realtime import sec_since_boot
+from flowpilot_compat.realtime import sec_since_boot
 
 def can_list_to_can_capnp(can_msgs, msgtype='can', valid=True):
   dat = log.Event.new_message()

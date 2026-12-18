@@ -9,7 +9,7 @@
 #include "cereal/messaging/messaging.h"
 #include "common/transformations/coordinates.hpp"
 #include "common/transformations/orientation.hpp"
-#include "common/params.h"
+#include "flowpilot_compat/params.h"
 #include "common/swaglog.h"
 #include "common/timing.h"
 #include "common/util.h"

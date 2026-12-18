@@ -11,7 +11,7 @@ import tempfile
 import requests
 import argparse
 
-from common.basedir import BASEDIR
+from flowpilot_compat.basedir import BASEDIR
 from tools.lib.logreader import LogReader
 from tools.lib.route import Route, SegmentName
 from urllib.parse import urlparse, parse_qs

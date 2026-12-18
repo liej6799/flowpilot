@@ -20,7 +20,7 @@ DEVICE_ADDR = os.environ.get("DEVICE_ADDR", None)
 
 # sec_since_boot is faster, but allow to run standalone too
 try:
-  from common.realtime import sec_since_boot
+  from flowpilot_compat.realtime import sec_since_boot
 except ImportError:
   import time
   sec_since_boot = time.time

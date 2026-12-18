@@ -8,7 +8,7 @@ from natsort import natsorted
 from typing import Dict, List
 
 from cereal import car
-from common.basedir import BASEDIR
+from flowpilot_compat.basedir import BASEDIR
 from selfdrive.car import gen_empty_fingerprint
 from selfdrive.car.docs_definitions import CarInfo, CarPart, Column, CommonFootnote, PartType
 from selfdrive.car.car_helpers import interfaces, get_interface_attr

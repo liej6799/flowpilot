@@ -1,7 +1,7 @@
 from cereal import car
-from common.params import Params
+from flowpilot_compat.params import Params
 from selfdrive.manager.process import ManagerProcess
-from common.system import is_android
+from flowpilot_compat.system import is_android
 
 def driverview(started: bool, params: Params, CP: car.CarParams) -> bool:
   return params.get_bool("IsDriverViewEnabled")  # type: ignore

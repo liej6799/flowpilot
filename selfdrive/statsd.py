@@ -7,10 +7,10 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import NoReturn, Union, List, Dict
 
-from common.params import Params
+from flowpilot_compat.params import Params
 from cereal.messaging import SubMaster
 from system.swaglog import cloudlog
-from common.system import get_platform
+from flowpilot_compat.system import get_platform
 from common.file_helpers import atomic_write_in_dir
 from system.version import get_normalized_origin, get_short_branch, get_short_version, is_dirty
 from selfdrive.loggerd.config import STATS_DIR, STATS_DIR_FILE_LIMIT, STATS_SOCKET, STATS_FLUSH_TIME_S

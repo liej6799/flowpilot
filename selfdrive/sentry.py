@@ -2,7 +2,7 @@ import sentry_sdk
 
 from system.swaglog import cloudlog
 from system.version import get_commit, get_origin, get_short_branch, is_dirty, is_official
-from common.system import is_android, is_android_rooted
+from flowpilot_compat.system import is_android, is_android_rooted
 
 
 def set_tag(key: str, value: str) -> None:

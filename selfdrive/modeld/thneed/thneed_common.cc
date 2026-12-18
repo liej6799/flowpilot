@@ -4,7 +4,7 @@
 #include <cstring>
 #include <map>
 
-#include "common/clutil.h"
+#include "flowpilot_compat/clutil.h"
 #include "common/timing.h"
 
 map<pair<cl_kernel, int>, string> g_args;

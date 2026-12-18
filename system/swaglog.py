@@ -7,7 +7,7 @@ from logging.handlers import BaseRotatingHandler
 import zmq
 
 from common.logging_extra import SwagLogger, SwagFormatter, SwagLogFileFormatter
-from common.path import flowpilot_root
+from flowpilot_compat.path import flowpilot_root
 
 SWAGLOG_DIR = os.path.join(flowpilot_root(), ".flowdrive", "log")
 

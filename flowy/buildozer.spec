@@ -13,10 +13,10 @@ package.domain = ai.flow
 source.dir = src
 
 # (list) Source files to include (let empty to include all the files)
-source.include_exts = py,png,jpg,kv,atlas,json,capnp,so,dbc,toml,npy,yaml,signed
+source.include_exts = py,png,jpg,kv,atlas,json,capnp,so,dbc,toml,npy,yaml,signed,h
 
 # (list) List of inclusions using pattern matching
-#source.include_patterns = assets/*,images/*.png
+source.include_patterns = flowpilot_compat/version.h
 
 # (list) Source files to exclude (let empty to not exclude anything)
 #source.exclude_exts = spec
@@ -25,7 +25,7 @@ source.include_exts = py,png,jpg,kv,atlas,json,capnp,so,dbc,toml,npy,yaml,signed
 #source.exclude_dirs = tests
 
 # (list) List of exclusions using pattern matching
-#source.exclude_patterns = license,images/*/*.jpg
+source.exclude_patterns = *.h
 
 version = 0.1
 

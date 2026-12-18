@@ -1,7 +1,7 @@
 from cereal import messaging
 import cv2
 import numpy as np
-from common.params import Params
+from flowpilot_compat.params import Params
 from common.transformations.camera import eon_f_frame_size, tici_f_frame_size
 
 p = Params()

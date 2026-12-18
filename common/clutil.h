@@ -7,7 +7,6 @@
 #endif
 
 #include <string>
-#include <dlfcn.h>
 
 #define CL_CHECK(_expr)          \
   do {                           \

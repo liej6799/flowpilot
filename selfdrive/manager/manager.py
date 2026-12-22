@@ -27,11 +27,16 @@ from openpilot.system.version import is_dirty, get_commit, get_version, get_orig
 
 
 def manager_init() -> None:
+  android = "ANDROID_DATA" in os.environ
+
   # update system time from panda
-  set_time(cloudlog)
+  if not android:
+    set_time(cloudlog)
 
   # save boot log
-  subprocess.call("./bootlog", cwd=os.path.join(BASEDIR, "selfdrive/loggerd"))
+  bootlog_path = os.path.join(BASEDIR, "selfdrive/loggerd/bootlog")
+  if os.path.exists(bootlog_path):
+    subprocess.call("./bootlog", cwd=os.path.join(BASEDIR, "selfdrive/loggerd"))
 
   params = Params()
   params.clear_all(ParamKeyType.CLEAR_ON_MANAGER_START)
@@ -41,10 +46,10 @@ def manager_init() -> None:
     params.clear_all(ParamKeyType.DEVELOPMENT_ONLY)
 
   default_params: List[Tuple[str, Union[str, bytes]]] = [
-    ("CompletedTrainingVersion", "0"),
+    ("CompletedTrainingVersion", "1" if android else "0"),
     ("DisengageOnAccelerator", "0"),
     ("GsmMetered", "1"),
-    ("HasAcceptedTerms", "0"),
+    ("HasAcceptedTerms", "1" if android else "0"),
     ("LanguageSetting", "main_en"),
     ("OpenpilotEnabledToggle", "1"),
     ("LongitudinalPersonality", str(log.LongitudinalPersonality.standard)),
@@ -52,9 +57,19 @@ def manager_init() -> None:
     ("dp_no_gps_ctrl", "0"),
     ("dp_no_fan_ctrl", "0"),
     ("dp_logging", "1"),
-    ("dp_0813", "1"),
+    ("dp_0813", "0" if android else "1"),
     ("dp_lat_controller", "0"),
   ]
+  if android:
+    default_params += [
+      ("UseAccel", "1"),
+      ("F3", "1"),
+      ("UseModelPath", "0"),
+      ("UseDistSpeed", "0"),
+      ("SensitiveSlow", "1"),
+      ("WideCameraOnly", "1"),
+      ("UbloxAvailable", "1"),
+    ]
   if not PC:
     default_params.append(("LastUpdateTime", datetime.datetime.utcnow().isoformat().encode('utf8')))
 
@@ -86,12 +101,15 @@ def manager_init() -> None:
   params.put_bool("IsReleaseBranch", is_release_branch())
 
   # set dongle id
-  reg_res = register(show_spinner=True)
-  if reg_res:
-    dongle_id = reg_res
+  if android:
+    dongle_id = params.get("DongleId", encoding='utf8') or UNREGISTERED_DONGLE_ID
   else:
-    serial = params.get("HardwareSerial")
-    raise Exception(f"Registration failed for device {serial}")
+    reg_res = register(show_spinner=True)
+    if reg_res:
+      dongle_id = reg_res
+    else:
+      serial = params.get("HardwareSerial")
+      raise Exception(f"Registration failed for device {serial}")
   os.environ['DONGLE_ID'] = dongle_id  # Needed for swaglog
   os.environ['GIT_ORIGIN'] = get_normalized_origin() # Needed for swaglog
   os.environ['GIT_BRANCH'] = get_short_branch() # Needed for swaglog
@@ -224,7 +242,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-  unblock_stdout()
+  if "ANDROID_DATA" not in os.environ:
+    unblock_stdout()
 
   try:
     main()

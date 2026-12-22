@@ -2,15 +2,7 @@ package ai.flow.android;
 
 import ai.flow.R;
 import ai.flow.common.ParamsInterface;
-import ai.flow.openpilot.ServiceCalibrationd;
-import ai.flow.openpilot.ServiceControlsd;
-import ai.flow.openpilot.ServiceDebugd;
-import ai.flow.openpilot.ServiceFlowreset;
-import ai.flow.openpilot.ServiceKeyvald;
-import ai.flow.openpilot.ServiceLogmessaged;
-import ai.flow.openpilot.ServicePlannerd;
-import ai.flow.openpilot.ServiceRadard;
-import ai.flow.openpilot.ServiceThermald;
+import ai.flow.openpilot.ServiceManager;
 
 import android.Manifest;
 import android.content.Intent;
@@ -105,30 +97,9 @@ public class LoadingActivity extends AppCompatActivity {
                     i++;
                 }
 
-                // Hack to clean out Params
-                ServiceFlowreset.prepare(getApplication().getApplicationContext());
-                ServiceFlowreset.start(getApplication().getApplicationContext(), "");
-
-                // These can run all the time
-                ServiceKeyvald.prepare(getApplication().getApplicationContext());
-                ServiceKeyvald.start(getApplication().getApplicationContext(), "");
-                ServiceLogmessaged.prepare(getApplication().getApplicationContext());
-                ServiceLogmessaged.start(getApplication().getApplicationContext(), "");
-                ServiceThermald.prepare(getApplication().getApplicationContext());
-                ServiceThermald.start(getApplication().getApplicationContext(), "");
-
-                ServiceDebugd.prepare(getApplication().getApplicationContext());
-                ServiceDebugd.start(getApplication().getApplicationContext(), "");
-
-                // These will spinloop until CarParams become available, for startup performance
-                ServiceControlsd.prepare(getApplication().getApplicationContext());
-                ServiceControlsd.start(getApplication().getApplicationContext(), "");
-                ServiceRadard.prepare(getApplication().getApplicationContext());
-                ServiceRadard.start(getApplication().getApplicationContext(), "");
-                ServiceCalibrationd.prepare(getApplication().getApplicationContext());
-                ServiceCalibrationd.start(getApplication().getApplicationContext(), "");
-                ServicePlannerd.prepare(getApplication().getApplicationContext());
-                ServicePlannerd.start(getApplication().getApplicationContext(), "");
+                // Start LegacyPilot manager supervisor (initializes Params and manages all Python processes)
+                ServiceManager.prepare(getApplication().getApplicationContext());
+                ServiceManager.start(getApplication().getApplicationContext(), "");
 
                 try {
                     ParamsInterface params = ParamsInterface.getInstance();

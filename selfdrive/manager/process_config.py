@@ -6,6 +6,7 @@ from openpilot.system.hardware import PC, TICI, EON
 from openpilot.selfdrive.manager.process import PythonProcess, NativeProcess, DaemonProcess
 
 WEBCAM = os.getenv("USE_WEBCAM") is not None
+ANDROID = "ANDROID_DATA" in os.environ
 
 def driverview(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started or params.get_bool("IsDriverViewEnabled")
@@ -42,49 +43,50 @@ def only_offroad(started, params, CP: car.CarParams) -> bool:
   return not started
 
 procs = [
-  NativeProcess("camerad", "selfdrive/camerad", ["./camerad"], driverview),
-  NativeProcess("clocksd", "system/clocksd", ["./clocksd"], only_onroad),
-  NativeProcess("logcatd", "system/logcatd", ["./logcatd"], only_onroad),
-  NativeProcess("proclogd", "system/proclogd", ["./proclogd"], only_onroad),
+  PythonProcess("keyvald", "selfdrive.keyvald", always_run, enabled=ANDROID),
+  NativeProcess("camerad", "selfdrive/camerad", ["./camerad"], driverview, enabled=not ANDROID),
+  NativeProcess("clocksd", "system/clocksd", ["./clocksd"], only_onroad, enabled=not ANDROID),
+  NativeProcess("logcatd", "system/logcatd", ["./logcatd"], only_onroad, enabled=not ANDROID),
+  NativeProcess("proclogd", "system/proclogd", ["./proclogd"], only_onroad, enabled=not ANDROID),
   PythonProcess("logmessaged", "system.logmessaged", always_run),
   # PythonProcess("micd", "system.micd", callback=iscar),
   # PythonProcess("timezoned", "system.timezoned", enabled=not PC, offroad=True),
 
-  DaemonProcess("manage_athenad", "selfdrive.athena.manage_athenad", "AthenadPid"),
-  NativeProcess("dmonitoringmodeld", "selfdrive/hybrid_modeld", ["./dmonitoringmodeld"], driverview, enabled=(not PC or WEBCAM)),
+  DaemonProcess("manage_athenad", "selfdrive.athena.manage_athenad", "AthenadPid", enabled=not ANDROID),
+  NativeProcess("dmonitoringmodeld", "selfdrive/hybrid_modeld", ["./dmonitoringmodeld"], driverview, enabled=(not ANDROID and (not PC or WEBCAM))),
   # NativeProcess("encoderd", "system/loggerd", ["./encoderd"]),
   # NativeProcess("stream_encoderd", "system/loggerd", ["./encoderd", "--stream"], onroad=False, callback=notcar),
-  NativeProcess("loggerd", "selfdrive/loggerd", ["./loggerd"], logging),
-  NativeProcess("modeld", "selfdrive/hybrid_modeld" if not Params().get_bool("dp_0813") else "selfdrive/legacy_modeld", ["./modeld"], only_onroad),
+  NativeProcess("loggerd", "selfdrive/loggerd", ["./loggerd"], logging, enabled=not ANDROID),
+  NativeProcess("modeld", "selfdrive/hybrid_modeld" if not Params().get_bool("dp_0813") else "selfdrive/legacy_modeld", ["./modeld"], only_onroad, enabled=not ANDROID),
   # NativeProcess("mapsd", "selfdrive/navd", ["./mapsd"]),
   # NativeProcess("navmodeld", "selfdrive/modeld", ["./navmodeld"]),
-  NativeProcess("sensord", "system/sensord", ["./sensord"], always_run if EON else only_onroad, enabled=not PC),
-  NativeProcess("ui", "selfdrive/ui", ["./ui"], always_run, watchdog_max_dt=(5 if not PC else None)),
-  NativeProcess("soundd", "selfdrive/ui/soundd", ["./soundd"], only_onroad),
-  NativeProcess("locationd", "selfdrive/locationd", ["./locationd"], only_onroad),
+  NativeProcess("sensord", "system/sensord", ["./sensord"], always_run if EON else only_onroad, enabled=(not ANDROID and not PC)),
+  NativeProcess("ui", "selfdrive/ui", ["./ui"], always_run, enabled=not ANDROID, watchdog_max_dt=(5 if not PC else None)),
+  NativeProcess("soundd", "selfdrive/ui/soundd", ["./soundd"], only_onroad, enabled=not ANDROID),
+  NativeProcess("locationd", "selfdrive/locationd", ["./locationd"], only_onroad, enabled=not ANDROID),
   NativeProcess("boardd", "selfdrive/boardd", ["./boardd"], always_run, enabled=False),
   PythonProcess("calibrationd", "selfdrive.locationd.calibrationd", only_onroad),
   PythonProcess("torqued", "selfdrive.locationd.torqued", only_onroad),
   PythonProcess("controlsd", "selfdrive.controls.controlsd", only_onroad),
   PythonProcess("deleter", "selfdrive.loggerd.deleter", always_run),
-  PythonProcess("dmonitoringd", "selfdrive.legacy_monitoring.dmonitoringd", driverview, enabled=(not PC or WEBCAM)),
+  PythonProcess("dmonitoringd", "selfdrive.legacy_monitoring.dmonitoringd", driverview, enabled=(not ANDROID and (not PC or WEBCAM))),
   # PythonProcess("laikad", "selfdrive.locationd.laikad"),
   # PythonProcess("rawgpsd", "system.sensord.rawgps.rawgpsd", enabled=TICI, onroad=False, callback=qcomgps),
   # PythonProcess("navd", "selfdrive.navd.navd"),
-  PythonProcess("pandad", "selfdrive.boardd.pandad", always_run),
+  PythonProcess("pandad", "selfdrive.boardd.pandad", always_run, enabled=not ANDROID),
   PythonProcess("paramsd", "selfdrive.locationd.paramsd", only_onroad),
-  NativeProcess("ubloxd", "system/ubloxd", ["./ubloxd"], ublox, enabled=not PC),
+  NativeProcess("ubloxd", "system/ubloxd", ["./ubloxd"], ublox, enabled=(not ANDROID and not PC)),
   # PythonProcess("pigeond", "system.sensord.pigeond", enabled=TICI, onroad=False, callback=ublox),
   PythonProcess("plannerd", "selfdrive.controls.plannerd", only_onroad),
   PythonProcess("radard", "selfdrive.controls.radard", only_onroad),
   PythonProcess("thermald", "selfdrive.thermald.thermald", always_run),
-  PythonProcess("tombstoned", "selfdrive.tombstoned", always_run, enabled=not PC),
-  PythonProcess("updated", "selfdrive.updated", only_offroad, enabled=not PC),
-  PythonProcess("uploader", "selfdrive.loggerd.uploader", only_offroad),
+  PythonProcess("tombstoned", "selfdrive.tombstoned", always_run, enabled=(not ANDROID and not PC)),
+  PythonProcess("updated", "selfdrive.updated", only_offroad, enabled=(not ANDROID and not PC)),
+  PythonProcess("uploader", "selfdrive.loggerd.uploader", only_offroad, enabled=not ANDROID),
   # PythonProcess("statsd", "selfdrive.statsd", offroad=True),
 
   # debug procs
-  NativeProcess("bridge", "cereal/messaging", ["./bridge"], notcar),
+  NativeProcess("bridge", "cereal/messaging", ["./bridge"], notcar, enabled=not ANDROID),
   # rick - webjoystick needs aiohttp, install additional modules manually: pip install aiohttp aiortc
   # PythonProcess("webjoystick", "tools.bodyteleop.web", onroad=False, callback=notcar),
 

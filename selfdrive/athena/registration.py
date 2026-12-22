@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
 import time
 import json
-import jwt
+try:
+  import jwt
+except ImportError:
+  jwt = None
 from pathlib import Path
 from typing import Optional
 
 from datetime import datetime, timedelta
-from openpilot.common.api import api_get
+try:
+  from openpilot.common.api import api_get
+except ImportError:
+  api_get = None
 from openpilot.common.params import Params
 from openpilot.common.spinner import Spinner
 from openpilot.common.basedir import PERSIST

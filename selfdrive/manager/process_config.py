@@ -43,12 +43,12 @@ def only_offroad(started, params, CP: car.CarParams) -> bool:
   return not started
 
 procs = [
-  PythonProcess("keyvald", "selfdrive.keyvald", always_run, enabled=ANDROID),
+  PythonProcess("keyvald", "selfdrive.keyvald", always_run, enabled=ANDROID, auto_restart=ANDROID),
   NativeProcess("camerad", "selfdrive/camerad", ["./camerad"], driverview, enabled=not ANDROID),
   NativeProcess("clocksd", "system/clocksd", ["./clocksd"], only_onroad, enabled=not ANDROID),
   NativeProcess("logcatd", "system/logcatd", ["./logcatd"], only_onroad, enabled=not ANDROID),
   NativeProcess("proclogd", "system/proclogd", ["./proclogd"], only_onroad, enabled=not ANDROID),
-  PythonProcess("logmessaged", "system.logmessaged", always_run),
+  PythonProcess("logmessaged", "system.logmessaged", always_run, auto_restart=ANDROID),
   # PythonProcess("micd", "system.micd", callback=iscar),
   # PythonProcess("timezoned", "system.timezoned", enabled=not PC, offroad=True),
 
@@ -68,7 +68,7 @@ procs = [
   PythonProcess("calibrationd", "selfdrive.locationd.calibrationd", only_onroad),
   PythonProcess("torqued", "selfdrive.locationd.torqued", only_onroad),
   PythonProcess("controlsd", "selfdrive.controls.controlsd", only_onroad),
-  PythonProcess("deleter", "selfdrive.loggerd.deleter", always_run),
+  PythonProcess("deleter", "selfdrive.loggerd.deleter", always_run, auto_restart=ANDROID),
   PythonProcess("dmonitoringd", "selfdrive.legacy_monitoring.dmonitoringd", driverview, enabled=(not ANDROID and (not PC or WEBCAM))),
   # PythonProcess("laikad", "selfdrive.locationd.laikad"),
   # PythonProcess("rawgpsd", "system.sensord.rawgps.rawgpsd", enabled=TICI, onroad=False, callback=qcomgps),
@@ -79,7 +79,7 @@ procs = [
   # PythonProcess("pigeond", "system.sensord.pigeond", enabled=TICI, onroad=False, callback=ublox),
   PythonProcess("plannerd", "selfdrive.controls.plannerd", only_onroad),
   PythonProcess("radard", "selfdrive.controls.radard", only_onroad),
-  PythonProcess("thermald", "selfdrive.thermald.thermald", always_run),
+  PythonProcess("thermald", "selfdrive.thermald.thermald", always_run, auto_restart=ANDROID),
   PythonProcess("tombstoned", "selfdrive.tombstoned", always_run, enabled=(not ANDROID and not PC)),
   PythonProcess("updated", "selfdrive.updated", only_offroad, enabled=(not ANDROID and not PC)),
   PythonProcess("uploader", "selfdrive.loggerd.uploader", only_offroad, enabled=not ANDROID),

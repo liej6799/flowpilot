@@ -4,8 +4,13 @@ import os
 import signal
 import subprocess
 import sys
+import time
 import traceback
 from typing import List, Tuple, Union
+
+if "ANDROID_DATA" in os.environ:
+  os.environ.setdefault("BASEDIR", os.getcwd())
+  os.environ.setdefault("ZMQ", "1")
 
 from cereal import log
 import cereal.messaging as messaging
@@ -242,8 +247,34 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-  if "ANDROID_DATA" not in os.environ:
-    unblock_stdout()
+  if "ANDROID_DATA" in os.environ:
+    restart_count = 0
+    while True:
+      start_ts = time.monotonic()
+      try:
+        main()
+      except (KeyboardInterrupt, SystemExit):
+        break
+      except Exception:
+        add_file_handler(cloudlog)
+        cloudlog.exception("Manager failed to start")
+
+      try:
+        params = Params()
+        if any(params.get_bool(k) for k in ("DoUninstall", "DoShutdown", "DoReboot")):
+          break
+      except Exception:
+        pass
+
+      uptime = time.monotonic() - start_ts
+      restart_count = 1 if uptime >= 60.0 else restart_count + 1
+      delay = min(2 ** min(restart_count - 1, 4), 15)
+      print(f"manager exited unexpectedly (uptime={uptime:.1f}s); restarting in {delay}s")
+      time.sleep(delay)
+
+    sys.exit(0)
+
+  unblock_stdout()
 
   try:
     main()

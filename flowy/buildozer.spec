@@ -61,7 +61,7 @@ orientation = portrait
 android.archs = arm64-v8a
 
 # (list) List of service to declare
-services = Manager:manager.py
+services = Manager:selfdrive/manager/manager.py:foreground:sticky
 
 #
 # OSX Specific
@@ -93,7 +93,7 @@ fullscreen = 0
 #android.presplash_color = #FFFFFF
 
 # (list) Permissions
-android.permissions = INTERNET,android.permission.ACCESS_NETWORK_STATE
+android.permissions = INTERNET,android.permission.ACCESS_NETWORK_STATE,android.permission.FOREGROUND_SERVICE
 
 # (int) Android API to use
 android.api = 31

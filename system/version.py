@@ -25,43 +25,43 @@ def run_cmd(cmd: List[str]) -> str:
 def run_cmd_default(cmd: List[str], default: Optional[str] = None) -> Optional[str]:
   try:
     return run_cmd(cmd)
-  except subprocess.CalledProcessError:
+  except (subprocess.CalledProcessError, FileNotFoundError):
     return default
 
 
 @cache
-def get_commit(branch: str = "HEAD") -> str:
-  return run_cmd_default(["git", "rev-parse", branch])
+def get_commit(branch: str = "HEAD", default: Optional[str] = "") -> Optional[str]:
+  return run_cmd_default(["git", "rev-parse", branch], default=default)
 
 
 @cache
-def get_commit_date(commit: str = "HEAD") -> str:
-  return run_cmd_default(["git", "show", "--no-patch", "--format='%ct %ci'", commit])
+def get_commit_date(commit: str = "HEAD", default: Optional[str] = "") -> Optional[str]:
+  return run_cmd_default(["git", "show", "--no-patch", "--format='%ct %ci'", commit], default=default)
 
 
 @cache
-def get_short_branch() -> str:
-  return run_cmd_default(["git", "rev-parse", "--abbrev-ref", "HEAD"])
+def get_short_branch(default: Optional[str] = "") -> Optional[str]:
+  return run_cmd_default(["git", "rev-parse", "--abbrev-ref", "HEAD"], default=default)
 
 
 @cache
-def get_branch() -> str:
-  return run_cmd_default(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
+def get_branch(default: Optional[str] = "") -> Optional[str]:
+  return run_cmd_default(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], default=default)
 
 
 @cache
-def get_origin() -> str:
+def get_origin(default: Optional[str] = "") -> Optional[str]:
   try:
     local_branch = run_cmd(["git", "name-rev", "--name-only", "HEAD"])
     tracking_remote = run_cmd(["git", "config", "branch." + local_branch + ".remote"])
     return run_cmd(["git", "config", "remote." + tracking_remote + ".url"])
-  except subprocess.CalledProcessError:  # Not on a branch, fallback
-    return run_cmd_default(["git", "config", "--get", "remote.origin.url"])
+  except (subprocess.CalledProcessError, FileNotFoundError):  # Not on a branch or git unavailable
+    return run_cmd_default(["git", "config", "--get", "remote.origin.url"], default=default)
 
 
 @cache
 def get_normalized_origin() -> str:
-  return get_origin() \
+  return (get_origin() or "") \
     .replace("git@", "", 1) \
     .replace(".git", "", 1) \
     .replace("https://", "", 1) \
@@ -111,11 +111,11 @@ def is_dirty() -> bool:
       # This is needed otherwise touched files might show up as modified
       try:
         subprocess.check_call(["git", "update-index", "--refresh"])
-      except subprocess.CalledProcessError:
+      except (subprocess.CalledProcessError, FileNotFoundError):
         pass
 
       dirty = (subprocess.call(["git", "diff-index", "--quiet", branch, "--"]) != 0)
-  except subprocess.CalledProcessError:
+  except (subprocess.CalledProcessError, FileNotFoundError):
     cloudlog.exception("git subprocess failed while checking dirty")
     dirty = True
 

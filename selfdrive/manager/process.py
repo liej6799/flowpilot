@@ -79,6 +79,10 @@ class ManagerProcess(ABC):
   watchdog_max_dt: Optional[int] = None
   watchdog_seen = False
   shutting_down = False
+  auto_restart = False
+  restart_count = 0
+  last_start_time = 0.0
+  next_restart_time = 0.0
 
   @abstractmethod
   def prepare(self) -> None:
@@ -113,7 +117,29 @@ class ManagerProcess(ABC):
     else:
       self.watchdog_seen = True
 
+  def check_auto_restart(self) -> None:
+    if not self.auto_restart or self.proc is None or self.shutting_down:
+      return
+
+    if not self.proc.is_alive():
+      ret = self.proc.exitcode
+      self.proc.join(timeout=0.1)
+      self.proc = None
+
+      uptime = time.monotonic() - self.last_start_time
+      if uptime >= 60.0:
+        self.restart_count = 1
+      else:
+        self.restart_count += 1
+
+      delay = min(2 ** min(self.restart_count - 1, 4), 15)
+      self.next_restart_time = time.monotonic() + delay
+      cloudlog.warning(f"{self.name} exited unexpectedly (code={ret}, uptime={uptime:.1f}s); restarting in {delay}s")
+
   def stop(self, retry: bool = True, block: bool = True, sig: Optional[signal.Signals] = None) -> Optional[int]:
+    self.restart_count = 0
+    self.next_restart_time = 0.0
+
     if self.proc is None:
       return None
 
@@ -172,7 +198,7 @@ class ManagerProcess(ABC):
 
 
 class NativeProcess(ManagerProcess):
-  def __init__(self, name, cwd, cmdline, should_run, enabled=True, sigkill=False, watchdog_max_dt=None):
+  def __init__(self, name, cwd, cmdline, should_run, enabled=True, sigkill=False, watchdog_max_dt=None, auto_restart=False):
     self.name = name
     self.cwd = cwd
     self.cmdline = cmdline
@@ -180,6 +206,7 @@ class NativeProcess(ManagerProcess):
     self.enabled = enabled
     self.sigkill = sigkill
     self.watchdog_max_dt = watchdog_max_dt
+    self.auto_restart = auto_restart
     self.launcher = nativelauncher
 
   def prepare(self) -> None:
@@ -193,22 +220,27 @@ class NativeProcess(ManagerProcess):
     if self.proc is not None:
       return
 
+    if self.auto_restart and time.monotonic() < self.next_restart_time:
+      return
+
     cwd = os.path.join(BASEDIR, self.cwd)
     cloudlog.info(f"starting process {self.name}")
     self.proc = Process(name=self.name, target=self.launcher, args=(self.cmdline, cwd, self.name))
     self.proc.start()
+    self.last_start_time = time.monotonic()
     self.watchdog_seen = False
     self.shutting_down = False
 
 
 class PythonProcess(ManagerProcess):
-  def __init__(self, name, module, should_run, enabled=True, sigkill=False, watchdog_max_dt=None):
+  def __init__(self, name, module, should_run, enabled=True, sigkill=False, watchdog_max_dt=None, auto_restart=False):
     self.name = name
     self.module = module
     self.should_run = should_run
     self.enabled = enabled
     self.sigkill = sigkill
     self.watchdog_max_dt = watchdog_max_dt
+    self.auto_restart = auto_restart
     self.launcher = launcher
 
   def prepare(self) -> None:
@@ -224,9 +256,13 @@ class PythonProcess(ManagerProcess):
     if self.proc is not None:
       return
 
+    if self.auto_restart and time.monotonic() < self.next_restart_time:
+      return
+
     cloudlog.info(f"starting python {self.module}")
     self.proc = Process(name=self.name, target=self.launcher, args=(self.module, self.name))
     self.proc.start()
+    self.last_start_time = time.monotonic()
     self.watchdog_seen = False
     self.shutting_down = False
 
@@ -285,6 +321,7 @@ def ensure_running(procs: ValuesView[ManagerProcess], started: bool, params=None
   running = []
   for p in procs:
     if p.enabled and p.name not in not_run and p.should_run(started, params, CP):
+      p.check_auto_restart()
       running.append(p)
     else:
       p.stop(block=False)

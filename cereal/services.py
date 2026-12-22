@@ -25,6 +25,7 @@ with open(os.path.join(CEREAL_PATH, "resources/services.yaml"), 'r') as stream:
 
 service_list = {name: Service(new_port(idx), vals) for  # type: ignore
                 idx, (name, vals) in enumerate(services.items())}
+SERVICE_LIST = service_list
 
 
 def build_header():

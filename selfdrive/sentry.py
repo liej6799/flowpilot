@@ -1,38 +1,36 @@
-import sentry_sdk
+"""Install exception handler for process crash."""
+try:
+  import sentry_sdk
+  from sentry_sdk.integrations.threading import ThreadingIntegration
+except ImportError:
+  sentry_sdk = None
+  ThreadingIntegration = None
 
-from system.swaglog import cloudlog
-from system.version import get_commit, get_origin, get_short_branch, is_dirty, is_official
-from flowpilot_compat.system import is_android, is_android_rooted
+from enum import Enum
+
+from openpilot.common.params import Params
+try:
+  from openpilot.selfdrive.athena.registration import is_registered_device
+except ImportError:
+  def is_registered_device() -> bool:
+    return False
+from openpilot.system.hardware import HARDWARE, PC
+from openpilot.system.swaglog import cloudlog
+from openpilot.system.version import get_branch, get_commit, get_origin, get_version, \
+                              is_comma_remote, is_dirty, is_tested_branch
 
 
-def set_tag(key: str, value: str) -> None:
-    sentry_sdk.set_tag(key, value)
+class SentryProject(Enum):
+  # python project
+  SELFDRIVE = "https://980a0cba712a4c3593c33c78a12446e1@o273754.ingest.sentry.io/1488600"
+  # native project
+  SELFDRIVE_NATIVE = "https://980a0cba712a4c3593c33c78a12446e1@o273754.ingest.sentry.io/1488600"
 
-def sentry_init() -> None:
-    
-    if not is_official():
-        return
-
-    env = get_short_branch()
-    sentry_sdk.init(
-        dsn="https://faca66e781974e26b6c0f6be67a4009f@o4504388423450624.ingest.sentry.io/4504965695471616",
-        ignore_errors=["KeyboardInterrupt"],
-        traces_sample_rate=1.0,
-        environment=env,
-    )
-    sentry_sdk.utils.MAX_STRING_LENGTH = 8192
-
-    set_tag("dirty", is_dirty())
-    set_tag("origin", get_origin())
-    set_tag("branch", get_short_branch())
-    set_tag("commit", get_commit())
-    set_tag("android", is_android())
-    set_tag("androidroot", is_android_rooted())
-
-    sentry_sdk.Hub.current.start_session()
 
 def report_tombstone(fn: str, message: str, contents: str) -> None:
   cloudlog.error({'tombstone': message})
+  if sentry_sdk is None:
+    return
 
   with sentry_sdk.configure_scope() as scope:
     scope.set_extra("tombstone_fn", fn)
@@ -41,10 +39,54 @@ def report_tombstone(fn: str, message: str, contents: str) -> None:
     sentry_sdk.flush()
 
 
-def capture_error(error, level) -> None:
+def capture_exception(*args, **kwargs) -> None:
+  cloudlog.error("crash", exc_info=kwargs.get('exc_info', 1))
+  if sentry_sdk is None:
+    return
 
-    try:
-        sentry_sdk.capture_message(error, level=level)
-        sentry_sdk.flush()  # https://github.com/getsentry/sentry-python/issues/291
-    except Exception:
-        cloudlog.exception("sentry exception")
+  try:
+    sentry_sdk.capture_exception(*args, **kwargs)
+    sentry_sdk.flush()  # https://github.com/getsentry/sentry-python/issues/291
+  except Exception:
+    cloudlog.exception("sentry exception")
+
+
+def set_tag(key: str, value: str) -> None:
+  if sentry_sdk is None:
+    return
+  sentry_sdk.set_tag(key, value)
+
+
+def init(project: SentryProject) -> None:
+  if sentry_sdk is None:
+    return
+  # forks like to mess with this, so double check
+  comma_remote = is_comma_remote() and "commaai" in get_origin(default="")
+  if not comma_remote or not is_registered_device() or PC:
+    return
+
+  env = "release" if is_tested_branch() else "master"
+  dongle_id = Params().get("DongleId", encoding='utf-8')
+
+  integrations = []
+  if project == SentryProject.SELFDRIVE:
+    integrations.append(ThreadingIntegration(propagate_hub=True))
+  else:
+    sentry_sdk.utils.MAX_STRING_LENGTH = 8192
+
+  sentry_sdk.init(project.value,
+                  default_integrations=False,
+                  release=get_version(),
+                  integrations=integrations,
+                  traces_sample_rate=1.0,
+                  environment=env)
+
+  sentry_sdk.set_user({"id": dongle_id})
+  sentry_sdk.set_tag("dirty", is_dirty())
+  sentry_sdk.set_tag("origin", get_origin())
+  sentry_sdk.set_tag("branch", get_branch())
+  sentry_sdk.set_tag("commit", get_commit())
+  sentry_sdk.set_tag("device", HARDWARE.get_device_type())
+
+  if project == SentryProject.SELFDRIVE:
+    sentry_sdk.Hub.current.start_session()

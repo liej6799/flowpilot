@@ -1,12 +1,8 @@
-#pragma once
+// ///////////// //
+// Dos + Harness //
+// ///////////// //
 
-#include "board_declarations.h"
-
-// /////////////////////// //
-// Dos (STM32F4) + Harness //
-// /////////////////////// //
-
-static void dos_enable_can_transceiver(uint8_t transceiver, bool enabled) {
+void dos_enable_can_transceiver(uint8_t transceiver, bool enabled) {
   switch (transceiver){
     case 1U:
       set_gpio_output(GPIOC, 1, !enabled);
@@ -26,7 +22,7 @@ static void dos_enable_can_transceiver(uint8_t transceiver, bool enabled) {
   }
 }
 
-static void dos_enable_can_transceivers(bool enabled) {
+void dos_enable_can_transceivers(bool enabled) {
   for(uint8_t i=1U; i<=4U; i++){
     // Leave main CAN always on for CAN-based ignition detection
     if((harness.status == HARNESS_STATUS_FLIPPED) ? (i == 3U) : (i == 1U)){
@@ -37,7 +33,7 @@ static void dos_enable_can_transceivers(bool enabled) {
   }
 }
 
-static void dos_set_led(uint8_t color, bool enabled) {
+void dos_set_led(uint8_t color, bool enabled) {
   switch (color){
     case LED_RED:
       set_gpio_output(GPIOC, 9, !enabled);
@@ -53,13 +49,46 @@ static void dos_set_led(uint8_t color, bool enabled) {
   }
 }
 
-static void dos_set_bootkick(BootState state) {
-  set_gpio_output(GPIOC, 4, state != BOOT_BOOTKICK);
+void dos_set_bootkick(bool enabled){
+  set_gpio_output(GPIOC, 4, !enabled);
 }
 
-static void dos_set_can_mode(uint8_t mode) {
-  dos_enable_can_transceiver(2U, false);
-  dos_enable_can_transceiver(4U, false);
+void dos_set_usb_power_mode(uint8_t mode) {
+  bool valid = false;
+  switch (mode) {
+    case USB_POWER_CLIENT:
+      dos_set_bootkick(false);
+      valid = true;
+      break;
+    case USB_POWER_CDP:
+      dos_set_bootkick(true);
+      valid = true;
+      break;
+    default:
+      print("Invalid USB power mode\n");
+      break;
+  }
+  if (valid) {
+    usb_power_mode = mode;
+  }
+}
+
+bool dos_board_tick(bool ignition, bool usb_enum, bool heartbeat_seen, bool harness_inserted) {
+  bool ret = false;
+  if ((ignition && !usb_enum) || harness_inserted) {
+    // enable bootkick if ignition seen or if plugged into a harness
+    ret = true;
+    dos_set_bootkick(true);
+  } else if (heartbeat_seen) {
+    // disable once openpilot is up
+    dos_set_bootkick(false);
+  } else {
+
+  }
+  return ret;
+}
+
+void dos_set_can_mode(uint8_t mode){
   switch (mode) {
     case CAN_MODE_NORMAL:
     case CAN_MODE_OBD_CAN2:
@@ -71,7 +100,6 @@ static void dos_set_can_mode(uint8_t mode) {
         // B5,B6: normal CAN2 mode
         set_gpio_alternate(GPIOB, 5, GPIO_AF9_CAN2);
         set_gpio_alternate(GPIOB, 6, GPIO_AF9_CAN2);
-        dos_enable_can_transceiver(2U, true);
       } else {
         // B5,B6: disable normal CAN2 mode
         set_gpio_mode(GPIOB, 5, MODE_INPUT);
@@ -80,7 +108,6 @@ static void dos_set_can_mode(uint8_t mode) {
         // B12,B13: OBD mode
         set_gpio_alternate(GPIOB, 12, GPIO_AF9_CAN2);
         set_gpio_alternate(GPIOB, 13, GPIO_AF9_CAN2);
-        dos_enable_can_transceiver(4U, true);
       }
       break;
     default:
@@ -89,28 +116,32 @@ static void dos_set_can_mode(uint8_t mode) {
   }
 }
 
-static bool dos_check_ignition(void){
+bool dos_check_ignition(void){
   // ignition is checked through harness
   return harness_check_ignition();
 }
 
-static void dos_set_ir_power(uint8_t percentage){
+void dos_set_usb_switch(bool phone){
+  set_gpio_output(GPIOB, 3, phone);
+}
+
+void dos_set_ir_power(uint8_t percentage){
   pwm_set(TIM4, 2, percentage);
 }
 
-static void dos_set_fan_enabled(bool enabled){
+void dos_set_fan_enabled(bool enabled){
   set_gpio_output(GPIOA, 1, enabled);
 }
 
-static void dos_set_siren(bool enabled){
+void dos_set_siren(bool enabled){
   set_gpio_output(GPIOC, 12, enabled);
 }
 
-static bool dos_read_som_gpio (void){
+bool dos_read_som_gpio (void){
   return (get_gpio_input(GPIOC, 2) != 0);
 }
 
-static void dos_init(void) {
+void dos_init(void) {
   common_init_gpio();
 
   // A8,A15: normal CAN3 mode
@@ -151,6 +182,8 @@ static void dos_init(void) {
   // Initialize harness
   harness_init();
 
+  // Initialize RTC
+  rtc_init();
 
   // Enable CAN transceivers
   dos_enable_can_transceivers(true);
@@ -166,11 +199,16 @@ static void dos_init(void) {
   // Set normal CAN mode
   dos_set_can_mode(CAN_MODE_NORMAL);
 
+  // flip CAN0 and CAN2 if we are flipped
+  if (harness.status == HARNESS_STATUS_FLIPPED) {
+    can_flip_buses(0, 2);
+  }
+
   // Init clock source (camera strobe) using PWM
   clock_source_init();
 }
 
-static harness_configuration dos_harness_config = {
+const harness_configuration dos_harness_config = {
   .has_harness = true,
   .GPIO_SBU1 = GPIOC,
   .GPIO_SBU2 = GPIOC,
@@ -184,32 +222,37 @@ static harness_configuration dos_harness_config = {
   .adc_channel_SBU2 = 13
 };
 
-board board_dos = {
+const board board_dos = {
+  .board_type = "Dos",
+  .board_tick = dos_board_tick,
   .harness_config = &dos_harness_config,
+  .has_gps = false,
+  .has_hw_gmlan = false,
   .has_obd = true,
+  .has_lin = false,
 #ifdef ENABLE_SPI
   .has_spi = true,
 #else
   .has_spi = false,
 #endif
   .has_canfd = false,
+  .has_rtc_battery = true,
   .fan_max_rpm = 6500U,
-  .fan_max_pwm = 100U,
   .avdd_mV = 3300U,
   .fan_stall_recovery = true,
   .fan_enable_cooldown_time = 3U,
   .init = dos_init,
-  .init_bootloader = unused_init_bootloader,
   .enable_can_transceiver = dos_enable_can_transceiver,
   .enable_can_transceivers = dos_enable_can_transceivers,
   .set_led = dos_set_led,
+  .set_usb_power_mode = dos_set_usb_power_mode,
+  .set_gps_mode = unused_set_gps_mode,
   .set_can_mode = dos_set_can_mode,
   .check_ignition = dos_check_ignition,
-  .read_voltage_mV = white_read_voltage_mV,
-  .read_current_mA = unused_read_current,
+  .read_current = unused_read_current,
   .set_fan_enabled = dos_set_fan_enabled,
   .set_ir_power = dos_set_ir_power,
+  .set_phone_power = unused_set_phone_power,
   .set_siren = dos_set_siren,
-  .set_bootkick = dos_set_bootkick,
   .read_som_gpio = dos_read_som_gpio
 };

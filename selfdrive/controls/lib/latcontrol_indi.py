@@ -4,7 +4,7 @@ import numpy as np
 from cereal import log
 from common.filter_simple import FirstOrderFilter
 from common.numpy_fast import clip, interp
-from flowpilot_compat.realtime import DT_CTRL
+from common.realtime import DT_CTRL
 from selfdrive.controls.lib.latcontrol import LatControl
 
 

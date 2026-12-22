@@ -3,9 +3,9 @@ import os
 import time
 import datetime
 
-from flowpilot_compat.params import Params
-from selfdrive.hardware.eon.hardware import getprop
-from selfdrive.swaglog import cloudlog
+from openpilot.common.params import Params
+from openpilot.system.hardware.eon.hardware import getprop
+from openpilot.system.swaglog import cloudlog
 
 def main():
   prev = b""

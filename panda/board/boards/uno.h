@@ -1,12 +1,10 @@
-#pragma once
+// ///////////// //
+// Uno + Harness //
+// ///////////// //
+#define BOOTKICK_TIME 3U
+uint8_t bootkick_timer = 0U;
 
-#include "board_declarations.h"
-
-// /////////////////////// //
-// Uno (STM32F4) + Harness //
-// /////////////////////// //
-
-static void uno_enable_can_transceiver(uint8_t transceiver, bool enabled) {
+void uno_enable_can_transceiver(uint8_t transceiver, bool enabled) {
   switch (transceiver){
     case 1U:
       set_gpio_output(GPIOC, 1, !enabled);
@@ -26,7 +24,7 @@ static void uno_enable_can_transceiver(uint8_t transceiver, bool enabled) {
   }
 }
 
-static void uno_enable_can_transceivers(bool enabled) {
+void uno_enable_can_transceivers(bool enabled) {
   for(uint8_t i=1U; i<=4U; i++){
     // Leave main CAN always on for CAN-based ignition detection
     if((harness.status == HARNESS_STATUS_FLIPPED) ? (i == 3U) : (i == 1U)){
@@ -37,7 +35,7 @@ static void uno_enable_can_transceivers(bool enabled) {
   }
 }
 
-static void uno_set_led(uint8_t color, bool enabled) {
+void uno_set_led(uint8_t color, bool enabled) {
   switch (color){
     case LED_RED:
       set_gpio_output(GPIOC, 9, !enabled);
@@ -53,18 +51,76 @@ static void uno_set_led(uint8_t color, bool enabled) {
   }
 }
 
-static void uno_set_bootkick(BootState state) {
-  if (state == BOOT_BOOTKICK) {
-    set_gpio_output(GPIOB, 14, false);
-  } else {
-    // We want the pin to be floating, not forced high!
-    set_gpio_mode(GPIOB, 14, MODE_INPUT);
+void uno_set_gps_load_switch(bool enabled) {
+  set_gpio_output(GPIOC, 12, enabled);
+}
+
+void uno_set_bootkick(bool enabled){
+  set_gpio_output(GPIOB, 14, !enabled);
+//  if(enabled){
+//    set_gpio_output(GPIOB, 14, false);
+//  } else {
+//    // We want the pin to be floating, not forced high!
+//    set_gpio_mode(GPIOB, 14, MODE_INPUT);
+//  }
+}
+
+void uno_bootkick(void) {
+  bootkick_timer = BOOTKICK_TIME;
+  uno_set_bootkick(true);
+}
+
+void uno_set_phone_power(bool enabled){
+  set_gpio_output(GPIOB, 4, enabled);
+}
+
+void uno_set_usb_power_mode(uint8_t mode) {
+  bool valid = false;
+  switch (mode) {
+    case USB_POWER_CLIENT:
+      uno_set_phone_power(false);
+      valid = true;
+      break;
+    case USB_POWER_CDP:
+      uno_set_phone_power(true);
+      uno_bootkick();
+      valid = true;
+      break;
+    default:
+      print("Invalid USB power mode\n");
+      break;
+  }
+  if (valid) {
+    usb_power_mode = mode;
   }
 }
 
-static void uno_set_can_mode(uint8_t mode) {
-  uno_enable_can_transceiver(2U, false);
-  uno_enable_can_transceiver(4U, false);
+void uno_set_gps_mode(uint8_t mode) {
+  switch (mode) {
+    case GPS_DISABLED:
+      // GPS OFF
+      set_gpio_output(GPIOB, 1, 0);
+      set_gpio_output(GPIOC, 5, 0);
+      uno_set_gps_load_switch(false);
+      break;
+    case GPS_ENABLED:
+      // GPS ON
+      set_gpio_output(GPIOB, 1, 1);
+      set_gpio_output(GPIOC, 5, 1);
+      uno_set_gps_load_switch(true);
+      break;
+    case GPS_BOOTMODE:
+      set_gpio_output(GPIOB, 1, 1);
+      set_gpio_output(GPIOC, 5, 0);
+      uno_set_gps_load_switch(true);
+      break;
+    default:
+      print("Invalid ESP/GPS mode\n");
+      break;
+  }
+}
+
+void uno_set_can_mode(uint8_t mode){
   switch (mode) {
     case CAN_MODE_NORMAL:
     case CAN_MODE_OBD_CAN2:
@@ -76,7 +132,6 @@ static void uno_set_can_mode(uint8_t mode) {
         // B5,B6: normal CAN2 mode
         set_gpio_alternate(GPIOB, 5, GPIO_AF9_CAN2);
         set_gpio_alternate(GPIOB, 6, GPIO_AF9_CAN2);
-        uno_enable_can_transceiver(2U, true);
       } else {
         // B5,B6: disable normal CAN2 mode
         set_gpio_mode(GPIOB, 5, MODE_INPUT);
@@ -85,7 +140,6 @@ static void uno_set_can_mode(uint8_t mode) {
         // B12,B13: OBD mode
         set_gpio_alternate(GPIOB, 12, GPIO_AF9_CAN2);
         set_gpio_alternate(GPIOB, 13, GPIO_AF9_CAN2);
-        uno_enable_can_transceiver(4U, true);
       }
       break;
     default:
@@ -94,24 +148,37 @@ static void uno_set_can_mode(uint8_t mode) {
   }
 }
 
-static bool uno_check_ignition(void){
+bool uno_board_tick(bool ignition, bool usb_enum, bool heartbeat_seen, bool harness_inserted) {
+  UNUSED(ignition);
+  UNUSED(usb_enum);
+  UNUSED(heartbeat_seen);
+  UNUSED(harness_inserted);
+  if (bootkick_timer != 0U) {
+    bootkick_timer--;
+  } else {
+    uno_set_bootkick(false);
+  }
+  return false;
+}
+
+bool uno_check_ignition(void){
   // ignition is checked through harness
   return harness_check_ignition();
 }
 
-static void uno_set_usb_switch(bool phone){
+void uno_set_usb_switch(bool phone){
   set_gpio_output(GPIOB, 3, phone);
 }
 
-static void uno_set_ir_power(uint8_t percentage){
+void uno_set_ir_power(uint8_t percentage){
   pwm_set(TIM4, 2, percentage);
 }
 
-static void uno_set_fan_enabled(bool enabled){
+void uno_set_fan_enabled(bool enabled){
   set_gpio_output(GPIOA, 1, enabled);
 }
 
-static void uno_init(void) {
+void uno_init(void) {
   common_init_gpio();
 
   // A8,A15: normal CAN3 mode
@@ -123,10 +190,8 @@ static void uno_init(void) {
   set_gpio_mode(GPIOC, 0, MODE_ANALOG);
   set_gpio_mode(GPIOC, 3, MODE_ANALOG);
 
-  // GPS off
-  set_gpio_output(GPIOB, 1, 0);
-  set_gpio_output(GPIOC, 5, 0);
-  set_gpio_output(GPIOC, 12, 0);
+  // Set default state of GPS
+  current_board->set_gps_mode(GPS_ENABLED);
 
   // C10: OBD_SBU1_RELAY (harness relay driving output)
   // C11: OBD_SBU2_RELAY (harness relay driving output)
@@ -140,8 +205,11 @@ static void uno_init(void) {
   // C8: FAN PWM aka TIM3_CH3
   set_gpio_alternate(GPIOC, 8, GPIO_AF2_TIM3);
 
+  // Turn on GPS load switch.
+  uno_set_gps_load_switch(true);
+
   // Turn on phone regulator
-  set_gpio_output(GPIOB, 4, true);
+  uno_set_phone_power(true);
 
   // Initialize IR PWM and set to 0%
   set_gpio_alternate(GPIOB, 7, GPIO_AF2_TIM4);
@@ -151,6 +219,8 @@ static void uno_init(void) {
   // Initialize harness
   harness_init();
 
+  // Initialize RTC
+  rtc_init();
 
   // Enable CAN transceivers
   uno_enable_can_transceivers(true);
@@ -163,25 +233,23 @@ static void uno_init(void) {
   // Set normal CAN mode
   uno_set_can_mode(CAN_MODE_NORMAL);
 
+  // flip CAN0 and CAN2 if we are flipped
+  if (harness.status == HARNESS_STATUS_FLIPPED) {
+    can_flip_buses(0, 2);
+  }
+
   // Switch to phone usb mode if harness connection is powered by less than 7V
-  if(white_read_voltage_mV() < 7000U){
+  if((adc_get_mV(ADCCHAN_VIN) * VIN_READOUT_DIVIDER) < 7000U){
     uno_set_usb_switch(true);
   } else {
     uno_set_usb_switch(false);
   }
 
   // Bootkick phone
-  uno_set_bootkick(BOOT_BOOTKICK);
+  uno_bootkick();
 }
 
-static void uno_init_bootloader(void) {
-  // GPS off
-  set_gpio_output(GPIOB, 1, 0);
-  set_gpio_output(GPIOC, 5, 0);
-  set_gpio_output(GPIOC, 12, 0);
-}
-
-static harness_configuration uno_harness_config = {
+const harness_configuration uno_harness_config = {
   .has_harness = true,
   .GPIO_SBU1 = GPIOC,
   .GPIO_SBU2 = GPIOC,
@@ -195,28 +263,33 @@ static harness_configuration uno_harness_config = {
   .adc_channel_SBU2 = 13
 };
 
-board board_uno = {
+const board board_uno = {
+  .board_type = "Uno",
+  .board_tick = uno_board_tick,
   .harness_config = &uno_harness_config,
+  .has_gps = true,
+  .has_hw_gmlan = false,
   .has_obd = true,
+  .has_lin = false,
   .has_spi = false,
   .has_canfd = false,
+  .has_rtc_battery = true,
   .fan_max_rpm = 5100U,
-  .fan_max_pwm = 100U,
   .avdd_mV = 3300U,
   .fan_stall_recovery = false,
   .fan_enable_cooldown_time = 0U,
   .init = uno_init,
-  .init_bootloader = uno_init_bootloader,
   .enable_can_transceiver = uno_enable_can_transceiver,
   .enable_can_transceivers = uno_enable_can_transceivers,
   .set_led = uno_set_led,
+  .set_usb_power_mode = uno_set_usb_power_mode,
+  .set_gps_mode = uno_set_gps_mode,
   .set_can_mode = uno_set_can_mode,
   .check_ignition = uno_check_ignition,
-  .read_voltage_mV = white_read_voltage_mV,
-  .read_current_mA = unused_read_current,
+  .read_current = unused_read_current,
   .set_fan_enabled = uno_set_fan_enabled,
   .set_ir_power = uno_set_ir_power,
+  .set_phone_power = uno_set_phone_power,
   .set_siren = unused_set_siren,
-  .set_bootkick = uno_set_bootkick,
   .read_som_gpio = unused_read_som_gpio
 };

@@ -1,40 +1,71 @@
-# hard-forked from https://github.com/commaai/openpilot/tree/05b37552f3a38f914af41f44ccc7c633ad152a15/selfdrive/controls/plannerd.py
-import cereal.messaging as messaging
+#!/usr/bin/env python3
+import os
+import numpy as np
 from cereal import car
-from flowpilot_compat.params import Params
-from flowpilot_compat.realtime import Priority, config_realtime_process
-from system.swaglog import cloudlog
-from selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
-from selfdrive.controls.lib.lateral_planner import LateralPlanner
+from openpilot.common.params import Params
+from openpilot.common.realtime import Priority, config_realtime_process
+from openpilot.system.swaglog import cloudlog
+from openpilot.selfdrive.hybrid_modeld.constants import ModelConstants
+import cereal.messaging as messaging
+from openpilot.system.hardware import TICI
 
+if Params().get_bool("dp_0813"):
+  from openpilot.selfdrive.controls.lib.legacy_longitudinal_planner import LongitudinalPlanner
+  from openpilot.selfdrive.controls.lib.legacy_lateral_planner import LateralPlanner
+else:
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
+  from openpilot.selfdrive.controls.lib.lateral_planner import LateralPlanner
+
+def cumtrapz(x, t):
+  return np.concatenate([[0], np.cumsum(((x[0:-1] + x[1:])/2) * np.diff(t))])
+
+def publish_ui_plan(sm, pm, lateral_planner, longitudinal_planner):
+  plan_odo = cumtrapz(longitudinal_planner.v_desired_trajectory_full, ModelConstants.T_IDXS)
+  model_odo = cumtrapz(lateral_planner.v_plan, ModelConstants.T_IDXS)
+
+  ui_send = messaging.new_message('uiPlan')
+  ui_send.valid = sm.all_checks(service_list=['carState', 'controlsState', 'modelV2'])
+  uiPlan = ui_send.uiPlan
+  uiPlan.frameId = sm['modelV2'].frameId
+  uiPlan.position.x = np.interp(plan_odo, model_odo, lateral_planner.lat_mpc.x_sol[:,0]).tolist()
+  uiPlan.position.y = np.interp(plan_odo, model_odo, lateral_planner.lat_mpc.x_sol[:,1]).tolist()
+  uiPlan.position.z = np.interp(plan_odo, model_odo, lateral_planner.path_xyz[:,2]).tolist()
+  uiPlan.accel = longitudinal_planner.a_desired_trajectory_full.tolist()
+  pm.send('uiPlan', ui_send)
 
 def plannerd_thread(sm=None, pm=None):
-  config_realtime_process(5, Priority.CTRL_LOW)
+  config_realtime_process(5 if TICI else 2, Priority.CTRL_LOW)
 
   cloudlog.info("plannerd is waiting for CarParams")
   params = Params()
-  with car.CarParams.from_bytes(params.get("CarParams", block=True)) as CP:
-    cloudlog.info("plannerd got CarParams: %s", CP.carName)
+  CP = car.CarParams.from_bytes(params.get("CarParams", block=True))
+  # with car.CarParams.from_bytes(params.get("CarParams", block=True)) as msg:
+  #   CP = msg
+  cloudlog.info("plannerd got CarParams: %s", CP.carName)
 
-    longitudinal_planner = LongitudinalPlanner(CP)
-    lateral_planner = LateralPlanner(CP)
+  debug_mode = bool(int(os.getenv("DEBUG", "0")))
 
-    if sm is None:
-      sm = messaging.SubMaster(['carControl', 'carState', 'controlsState', 'radarState', 'modelV2'],
-                              poll=['radarState', 'modelV2'], ignore_avg_freq=['radarState'])
+  longitudinal_planner = LongitudinalPlanner(CP)
+  lateral_planner = LateralPlanner(CP, debug=debug_mode)
+  is_old_model = Params().get_bool("dp_0813")
 
-    if pm is None:
-      pm = messaging.PubMaster(['longitudinalPlan', 'lateralPlan'])
+  if sm is None:
+    sm = messaging.SubMaster(['carControl', 'carState', 'controlsState', 'radarState', 'modelV2'],
+                             poll=['radarState', 'modelV2'], ignore_avg_freq=['radarState'])
 
-    while True:
-      sm.update()
+  if pm is None:
+    pm = messaging.PubMaster(['longitudinalPlan', 'lateralPlan', 'uiPlan'])
 
-      if sm.updated['modelV2']:
-        lateral_planner.update(sm)
-        lateral_planner.publish(sm, pm)
-        longitudinal_planner.update(sm)
-        longitudinal_planner.publish(sm, pm)
+  while True:
+    sm.update()
 
+    if sm.updated['modelV2']:
+      lateral_planner.update(sm)
+      lateral_planner.publish(sm, pm)
+      longitudinal_planner.update(sm)
+      longitudinal_planner.publish(sm, pm)
+      if not is_old_model:
+        publish_ui_plan(sm, pm, lateral_planner, longitudinal_planner)
 
 def main(sm=None, pm=None):
   plannerd_thread(sm, pm)

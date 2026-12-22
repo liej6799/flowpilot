@@ -5,8 +5,8 @@ import psutil
 from typing import Optional
 
 import cereal.messaging as messaging
-from flowpilot_compat.realtime import set_core_affinity, set_realtime_priority
-from selfdrive.swaglog import cloudlog
+from openpilot.common.realtime import set_core_affinity, set_realtime_priority
+from openpilot.system.swaglog import cloudlog
 
 
 MAX_MODEM_CRASHES = 3
@@ -31,7 +31,7 @@ def get_modem_state() -> str:
   return ""
 
 def main():
-  set_core_affinity(1)
+  set_core_affinity([1, ])
   set_realtime_priority(1)
 
   procs = {}

@@ -4,8 +4,10 @@ $Cxx.namespace("cereal");
 using Java = import "./include/java.capnp";
 $Java.package("ai.flow.definitions");
 $Java.outerClassname("Definitions");
+
 using Car = import "car.capnp";
 using Legacy = import "legacy.capnp";
+using Custom = import "custom.capnp";
 
 @0xf3b1f17e25a4285b;
 
@@ -47,6 +49,8 @@ struct InitData {
   params @17 :Map(Text, Data);
 
   commands @19 :Map(Text, Data);
+
+  wallTimeNanos @20 :UInt64;
 
   enum DeviceType {
     unknown @0;
@@ -130,8 +134,9 @@ struct InitData {
 
 struct FrameData {
   frameId @0 :UInt32;
-  encodeId @1 :UInt32; # DEPRECATED
   frameIdSensor @25 :UInt32;
+  requestId @28 :UInt32;
+  encodeId @1 :UInt32;
 
   frameType @7 :FrameType;
 
@@ -166,6 +171,7 @@ struct FrameData {
     unknown @0;
     ar0231 @1;
     ox03c10 @2;
+    os04c10 @3;
   }
 
   frameLengthDEPRECATED @3 :Int32;
@@ -175,10 +181,11 @@ struct FrameData {
   lensSagDEPRECATED @12 :Float32;
   lensErrDEPRECATED @13 :Float32;
   lensTruePosDEPRECATED @14 :Float32;
-  focusValDEPRECATED @16 :List(Int16);
-  focusConfDEPRECATED @17 :List(UInt8);
-  sharpnessScoreDEPRECATED @18 :List(UInt16);
-  recoverStateDEPRECATED @19 :Int32;
+  # rick - we need these for old camerad (16~19)
+  focusVal @16 :List(Int16);
+  focusConf @17 :List(UInt8);
+  sharpnessScore @18 :List(UInt16);
+  recoverState @19 :Int32;
   struct AndroidCaptureResult {
     sensitivity @0 :Int32;
     frameDuration @1 :Int64;
@@ -297,6 +304,29 @@ struct GpsLocationData {
   }
 }
 
+enum Desire {
+  none @0;
+  turnLeft @1;
+  turnRight @2;
+  laneChangeLeft @3;
+  laneChangeRight @4;
+  keepLeft @5;
+  keepRight @6;
+}
+
+enum LaneChangeState {
+  off @0;
+  preLaneChange @1;
+  laneChangeStarting @2;
+  laneChangeFinishing @3;
+}
+
+enum LaneChangeDirection {
+  none @0;
+  left @1;
+  right @2;
+}
+
 struct CanData {
   address @0 :UInt32;
   busTime @1 :UInt16;
@@ -399,16 +429,16 @@ struct DeviceState @0xa4d8b5af2aa492eb {
   batteryStatusDEPRECATED @9 :Text;
   batteryVoltageDEPRECATED @16 :Int32;
   batteryTempCDEPRECATED @29 :Float32;
-  batteryPercentDEPRECATED @8 :Int16;
-  batteryCurrentDEPRECATED @15 :Int32;
-  chargingErrorDEPRECATED @17 :Bool;
-  chargingDisabledDEPRECATED @18 :Bool;
-  usbOnlineDEPRECATED @12 :Bool;
+  # rick - we need these for EON/C2
+  batteryPercent @8 :Int16;
+  batteryCurrent @15 :Int32;
+  chargingError @17 :Bool;
+  chargingDisabled @18 :Bool;
+  usbOnline @12 :Bool;
 }
 
 struct PandaState @0xa7649e2575e4591e {
   ignitionLine @2 :Bool;
-  gasInterceptorDetected @4 :Bool;
   rxBufferOverflow @7 :UInt32;
   txBufferOverflow @8 :UInt32;
   gmlanSendErrs @9 :UInt32;
@@ -494,6 +524,7 @@ struct PandaState @0xa7649e2575e4591e {
     redPanda @7;
     redPandaV2 @8;
     tres @9;
+    cuatro @10;
   }
 
   enum HarnessStatus {
@@ -541,10 +572,12 @@ struct PandaState @0xa7649e2575e4591e {
     }
   }
 
+  gasInterceptorDetectedDEPRECATED @4 :Bool;
   startedSignalDetectedDEPRECATED @5 :Bool;
   hasGpsDEPRECATED @6 :Bool;
   fanSpeedRpmDEPRECATED @11 :UInt16;
-  usbPowerModeDEPRECATED @12 :PeripheralState.UsbPowerModeDEPRECATED;
+  # rick - we need this for old pandas
+  usbPowerMode @12 :PeripheralState.UsbPowerMode;
   safetyParamDEPRECATED @20 :Int16;
   safetyParam2DEPRECATED @26 :UInt32;
 }
@@ -555,8 +588,9 @@ struct PeripheralState {
   current @2 :UInt32;
   fanSpeedRpm @3 :UInt16;
 
-  usbPowerModeDEPRECATED @4 :UsbPowerModeDEPRECATED;
-  enum UsbPowerModeDEPRECATED @0xa8883583b32c9877 {
+  # rick - we need this for EON/C2
+  usbPowerMode @4 :UsbPowerMode;
+  enum UsbPowerMode @0xa8883583b32c9877 {
     none @0;
     client @1;
     cdp @2;
@@ -649,7 +683,7 @@ struct ControlsState @0x97ff69c53601abf1 {
   longitudinalPlanMonoTime @28 :UInt64;
   lateralPlanMonoTime @50 :UInt64;
 
-  state @31 :FlowpilotState;
+  state @31 :OpenpilotState;
   enabled @19 :Bool;
   active @36 :Bool;
 
@@ -666,7 +700,6 @@ struct ControlsState @0x97ff69c53601abf1 {
   aTarget @35 :Float32;
   curvature @37 :Float32;  # path curvature from vehicle model
   desiredCurvature @61 :Float32;  # lag adjusted curvatures used by lateral controllers
-  desiredCurvatureRate @62 :Float32;
   forceDecel @51 :Bool;
 
   # UI alerts
@@ -688,12 +721,13 @@ struct ControlsState @0x97ff69c53601abf1 {
     angleState @58 :LateralAngleState;
     debugState @59 :LateralDebugState;
     torqueState @60 :LateralTorqueState;
-    curvatureState @65 :LateralCurvatureState;
 
-    lqrStateDEPRECATED @55 :LateralLQRState;
+    curvatureStateDEPRECATED @65 :LateralCurvatureState;
+    # rick - added back
+    lqrState @55 :LateralLQRState;
   }
 
-  enum FlowpilotState @0xdbe58b96d2d1ac61 {
+  enum OpenpilotState @0xdbe58b96d2d1ac61 {
     disabled @0;
     preEnabled @1;
     enabled @2;
@@ -824,6 +858,7 @@ struct ControlsState @0x97ff69c53601abf1 {
   steerOverrideDEPRECATED @20 :Bool;
   steeringAngleDesiredDegDEPRECATED @29 :Float32;
   canMonoTimesDEPRECATED @21 :List(UInt64);
+  desiredCurvatureRateDEPRECATED @62 :Float32;
 }
 
 # All SI units and in device frame
@@ -875,7 +910,8 @@ struct ModelDataV2 {
   locationMonoTime @24 :UInt64;
 
   # e2e lateral planner
-  lateralPlannerSolution @25: LateralPlannerSolution;
+  lateralPlannerSolutionDEPRECATED @25: LateralPlannerSolution;
+  action @26: Action;
 
   struct LeadDataV2 {
     prob @0 :Float32; # probability that car is your lead at time t
@@ -913,6 +949,9 @@ struct ModelDataV2 {
     desireState @5 :List(Float32);
     disengagePredictions @6 :DisengagePredictions;
     hardBrakePredicted @7 :Bool;
+    laneChangeState @8 :LaneChangeState;
+    laneChangeDirection @9 :LaneChangeDirection;
+
 
     # deprecated
     brakeDisengageProbDEPRECATED @2 :Float32;
@@ -953,6 +992,10 @@ struct ModelDataV2 {
     yawStd @6 :List(Float32);
     yawRateStd @7 :List(Float32);
   }
+
+  struct Action {
+    desiredCurvature @0 :Float32;
+  }
 }
 
 struct EncodeIndex {
@@ -984,7 +1027,8 @@ struct EncodeIndex {
     bigBoxHEVCDEPRECATED @2;
     chffrAndroidH264DEPRECATED @3;
     fullLosslessClipDEPRECATED @4;
-    frontDEPRECATED @5;
+    # rick - revert for old camerad
+    front @5;
 
   }
 }
@@ -1304,7 +1348,8 @@ struct GnssMeasurements {
     # Different ultra-rapid files:
     nasaUltraRapid @1;
     glonassIacUltraRapid @2;
-    qcom @3;
+    # legacy - eon/c2 need this renamed
+    qcompoly @3;
   }
 
   enum EphemerisSource {
@@ -1909,7 +1954,7 @@ struct DriverStateV2 {
   }
 }
 
-struct DriverStateDEPRECATED @0xb83c6cc593ed0a00 {
+struct DriverState @0xb83c6cc593ed0a00 {
   frameId @0 :UInt32;
   modelExecutionTime @14 :Float32;
   dspExecutionTime @16 :Float32;
@@ -2127,16 +2172,42 @@ struct NavInstruction {
   }
 }
 
+
 struct ModelRaw {
   frameId @0 :UInt32;
   frameIdExtra @1 :UInt32;
-  frameAge @2 :UInt32;
+  frameAge @2 :Float32;
   frameDropPerc @3 :Float32;
   timestampEof @4 :UInt64;
   modelExecutionTime @5 :Float32;
   valid @6 :Bool;
 
   rawPredictions @7 :List(Float32);
+}
+
+struct FrameBuffer {
+  image @0 :Data;
+  # address is useful to share buffer within same process.
+  imageAddress @1 :UInt64;
+  encoding @2 :Encoding;
+
+  frameWidth @3 :Int32;
+  frameHeight @4 :Int32;
+
+  stride @5 :Int32;
+  yWidth @6 :Int32;
+  yHeight @7 :Int32;
+  yPixelStride @8 :Int32;
+  uvWidth @9 :Int32;
+  uvHeight @10 :Int32;
+  uvPixelStride @11 :Int32;
+  uOffset @12 :Int32;
+  vOffset @13 :Int32;
+
+  enum Encoding {
+    yuv @0;
+    rgb @1;
+  }
 }
 
 struct NavRoute {
@@ -2173,36 +2244,13 @@ struct NavModelData {
   }
 }
 
-struct FrameBuffer {
-  image @0 :Data;
-  # address is useful to share buffer within same process.
-  imageAddress @1 :UInt64;
-  encoding @2 :Encoding;
-
-  frameWidth @3 :Int32;
-  frameHeight @4 :Int32;
-
-  stride @5 :Int32;
-  yWidth @6 :Int32;
-  yHeight @7 :Int32;
-  yPixelStride @8 :Int32;
-  uvWidth @9 :Int32;
-  uvHeight @10 :Int32;
-  uvPixelStride @11 :Int32;
-  uOffset @12 :Int32;
-  vOffset @13 :Int32;
-
-  enum Encoding {
-    yuv @0;
-    rgb @1;
-  }
-}
-
 struct EncodeData {
   idx @0 :EncodeIndex;
   data @1 :Data;
   header @2 :Data;
   unixTimestampNanos @3 :UInt64;
+  width @4 :UInt32;
+  height @5 :UInt32;
 }
 
 struct UserFlag {
@@ -2250,7 +2298,6 @@ struct Event {
     carState @22 :Car.CarState;
     carControl @23 :Car.CarControl;
     longitudinalPlan @24 :LongitudinalPlan;
-    lateralPlan @64 :LateralPlan;
     uiPlan @106 :UiPlan;
     ubloxGnss @34 :UbloxGnss;
     ubloxRaw @39 :Data;
@@ -2262,6 +2309,8 @@ struct Event {
     liveTorqueParameters @94 :LiveTorqueParametersData;
     cameraOdometry @63 :CameraOdometry;
     thumbnail @66: Thumbnail;
+    # rick - keep old name
+    # onroadEvents @68: List(Car.CarEvent);
     carEvents @68: List(Car.CarEvent);
     carParams @69: Car.CarParams;
     driverMonitoringState @71: DriverMonitoringState;
@@ -2317,17 +2366,21 @@ struct Event {
     livestreamWideRoadEncodeData @121 :EncodeData;
     livestreamDriverEncodeData @122 :EncodeData;
 
+    customReservedRawData0 @124 :Data;
+    customReservedRawData1 @125 :Data;
+    customReservedRawData2 @126 :Data;
+
     # *********** Custom: reserved for forks ***********
-    customReserved0 @107 :Text;
-    customReserved1 @108 :Text;
-    customReserved2 @109 :Text;
-    customReserved3 @110 :Text;
-    customReserved4 @111 :Text;
-    customReserved5 @112 :Text;
-    customReserved6 @113 :Text;
-    customReserved7 @114 :Text;
-    customReserved8 @115 :Text;
-    customReserved9 @116 :Text;
+    customReserved0 @107 :Custom.CustomReserved0;
+    customReserved1 @108 :Custom.CustomReserved1;
+    customReserved2 @109 :Custom.CustomReserved2;
+    customReserved3 @110 :Custom.CustomReserved3;
+    customReserved4 @111 :Custom.CustomReserved4;
+    customReserved5 @112 :Custom.CustomReserved5;
+    customReserved6 @113 :Custom.CustomReserved6;
+    customReserved7 @114 :Custom.CustomReserved7;
+    customReserved8 @115 :Custom.CustomReserved8;
+    customReserved9 @116 :Custom.CustomReserved9;
 
     # *********** legacy + deprecated ***********
     model @9 :Legacy.ModelData; # TODO: rename modelV2 and mark this as deprecated
@@ -2339,6 +2392,7 @@ struct Event {
     sensorEventDEPRECATED @4 :SensorEventData;
     liveEventDEPRECATED @8 :List(Legacy.LiveEventData);
     liveLocationDEPRECATED @25 :Legacy.LiveLocationData;
+    wideRoadCameraBuffer @26 :FrameBuffer;
     cellInfoDEPRECATED @28 :List(Legacy.CellInfo);
     wifiScanDEPRECATED @29 :List(Legacy.WifiScan);
     uiNavigationEventDEPRECATED @50 :Legacy.UiNavigationEvent;
@@ -2352,11 +2406,10 @@ struct Event {
     trafficEventsDEPRECATED @43 :List(Legacy.TrafficEvent);
     liveLocationTimingDEPRECATED @44 :Legacy.LiveLocationData;
     modelRaw @46 :ModelRaw;
-    roadCameraBuffer @47 :FrameBuffer;
-    wideRoadCameraBuffer @26 :FrameBuffer;
-    driverCameraBuffer @53 :FrameBuffer;
     navUpdateDEPRECATED @27 :Legacy.NavUpdate;
+    roadCameraBuffer @47 :FrameBuffer;
     locationDEPRECATED @49 :Legacy.LiveLocationData;
+    driverCameraBuffer @53 :FrameBuffer;
     orbFeaturesDEPRECATED @54 :Legacy.OrbFeatures;
     applanixLocationDEPRECATED @55 :Legacy.LiveLocationData;
     orbKeyFrameDEPRECATED @56 :Legacy.OrbKeyFrame;
@@ -2365,7 +2418,9 @@ struct Event {
     kalmanOdometryDEPRECATED @65 :Legacy.KalmanOdometry;
     uiLayoutStateDEPRECATED @57 :Legacy.UiLayoutState;
     pandaStateDEPRECATED @12 :PandaState;
-    driverStateDEPRECATED @59 :DriverStateDEPRECATED;
-    sensorEventsDEPRECATED @11 :List(SensorEventData);
+    # rick - legacy
+    driverState @59 :DriverState;
+    sensorEvents @11 :List(SensorEventData);
+    lateralPlan @64 :LateralPlan;
   }
 }

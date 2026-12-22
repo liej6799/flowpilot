@@ -5,17 +5,6 @@ void delay(uint32_t a) {
   for (i = 0; i < a; i++);
 }
 
-void assert_fatal(bool condition, const char *msg) {
-  if (!condition) {
-    print("ASSERT FAILED\n");
-    print(msg);
-    while (1) {
-      // hang
-    }
-  }
-}
-
-// cppcheck-suppress misra-c2012-21.2
 void *memset(void *str, int c, unsigned int n) {
   uint8_t *s = str;
   for (unsigned int i = 0; i < n; i++) {
@@ -25,18 +14,19 @@ void *memset(void *str, int c, unsigned int n) {
   return str;
 }
 
-#define UNALIGNED(X, Y) \
-  (((uint32_t)(X) & (sizeof(uint32_t) - 1U)) | ((uint32_t)(Y) & (sizeof(uint32_t) - 1U)))
+#include <stdint.h>
 
-// cppcheck-suppress misra-c2012-21.2
+#define UNALIGNED(X, Y) \
+  (((uintptr_t)(X) & (sizeof(uint32_t) - 1U)) | ((uintptr_t)(Y) & (sizeof(uint32_t) - 1U)))
+
 void *memcpy(void *dest, const void *src, unsigned int len) {
   unsigned int n = len;
   uint8_t *d8 = dest;
   const uint8_t *s8 = src;
 
   if ((n >= 4U) && !UNALIGNED(s8, d8)) {
-    uint32_t *d32 = (uint32_t *)d8; // cppcheck-suppress misra-c2012-11.3 ; already checked that it's properly aligned
-    const uint32_t *s32 = (const uint32_t *)s8; // cppcheck-suppress misra-c2012-11.3 ; already checked that it's properly aligned
+    uint32_t *d32 = (uint32_t *)d8;
+    const uint32_t *s32 = (const uint32_t *)s8;
 
     while(n >= 16U) {
       *d32 = *s32; d32++; s32++;
@@ -60,7 +50,6 @@ void *memcpy(void *dest, const void *src, unsigned int len) {
   return dest;
 }
 
-// cppcheck-suppress misra-c2012-21.2
 int memcmp(const void * ptr1, const void * ptr2, unsigned int num) {
   int ret = 0;
   const uint8_t *p1 = ptr1;

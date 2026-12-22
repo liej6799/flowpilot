@@ -4,7 +4,7 @@ import time
 from flowpilot_compat.params import Params
 params = Params()
 
-from selfdrive.calibration.calibrationd import main
+from selfdrive.locationd.calibrationd import main
 
 while True:
     controlsd_onroad = params.get_bool("IsOnroad")

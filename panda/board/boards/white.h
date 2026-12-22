@@ -1,12 +1,8 @@
-#pragma once
+// /////////// //
+// White Panda //
+// /////////// //
 
-#include "board_declarations.h"
-
-// ///////////////////// //
-// White Panda (STM32F4) //
-// ///////////////////// //
-
-static void white_enable_can_transceiver(uint8_t transceiver, bool enabled) {
+void white_enable_can_transceiver(uint8_t transceiver, bool enabled) {
   switch (transceiver){
     case 1U:
       set_gpio_output(GPIOC, 1, !enabled);
@@ -23,14 +19,14 @@ static void white_enable_can_transceiver(uint8_t transceiver, bool enabled) {
   }
 }
 
-static void white_enable_can_transceivers(bool enabled) {
+void white_enable_can_transceivers(bool enabled) {
   uint8_t t1 = enabled ? 1U : 2U;  // leave transceiver 1 enabled to detect CAN ignition
   for(uint8_t i=t1; i<=3U; i++) {
     white_enable_can_transceiver(i, enabled);
   }
 }
 
-static void white_set_led(uint8_t color, bool enabled) {
+void white_set_led(uint8_t color, bool enabled) {
   switch (color){
     case LED_RED:
       set_gpio_output(GPIOC, 9, !enabled);
@@ -46,7 +42,8 @@ static void white_set_led(uint8_t color, bool enabled) {
   }
 }
 
-static void white_set_usb_power_mode(uint8_t mode){
+void white_set_usb_power_mode(uint8_t mode){
+  bool valid_mode = true;
   switch (mode) {
     case USB_POWER_CLIENT:
       // B2,A13: set client mode
@@ -64,46 +61,102 @@ static void white_set_usb_power_mode(uint8_t mode){
       set_gpio_output(GPIOA, 13, 0);
       break;
     default:
+      valid_mode = false;
       print("Invalid usb power mode\n");
+      break;
+  }
+
+  if (valid_mode) {
+    usb_power_mode = mode;
+  }
+}
+
+void white_set_gps_mode(uint8_t mode) {
+  switch (mode) {
+    case GPS_DISABLED:
+      // ESP OFF
+      set_gpio_output(GPIOC, 14, 0);
+      set_gpio_output(GPIOC, 5, 0);
+      break;
+    case GPS_BOOTMODE:
+      set_gpio_output(GPIOC, 14, 1);
+      set_gpio_output(GPIOC, 5, 0);
+      break;
+    default:
+      print("Invalid ESP/GPS mode\n");
       break;
   }
 }
 
-static void white_set_can_mode(uint8_t mode){
-  if (mode == CAN_MODE_NORMAL) {
-    // B12,B13: disable GMLAN mode
-    set_gpio_mode(GPIOB, 12, MODE_INPUT);
-    set_gpio_mode(GPIOB, 13, MODE_INPUT);
+void white_set_can_mode(uint8_t mode){
+  switch (mode) {
+    case CAN_MODE_NORMAL:
+      // B12,B13: disable GMLAN mode
+      set_gpio_mode(GPIOB, 12, MODE_INPUT);
+      set_gpio_mode(GPIOB, 13, MODE_INPUT);
 
-    // B3,B4: disable GMLAN mode
-    set_gpio_mode(GPIOB, 3, MODE_INPUT);
-    set_gpio_mode(GPIOB, 4, MODE_INPUT);
+      // B3,B4: disable GMLAN mode
+      set_gpio_mode(GPIOB, 3, MODE_INPUT);
+      set_gpio_mode(GPIOB, 4, MODE_INPUT);
 
-    // B5,B6: normal CAN2 mode
-    set_gpio_alternate(GPIOB, 5, GPIO_AF9_CAN2);
-    set_gpio_alternate(GPIOB, 6, GPIO_AF9_CAN2);
+      // B5,B6: normal CAN2 mode
+      set_gpio_alternate(GPIOB, 5, GPIO_AF9_CAN2);
+      set_gpio_alternate(GPIOB, 6, GPIO_AF9_CAN2);
 
-    // A8,A15: normal CAN3 mode
-    set_gpio_alternate(GPIOA, 8, GPIO_AF11_CAN3);
-    set_gpio_alternate(GPIOA, 15, GPIO_AF11_CAN3);
+      // A8,A15: normal CAN3 mode
+      set_gpio_alternate(GPIOA, 8, GPIO_AF11_CAN3);
+      set_gpio_alternate(GPIOA, 15, GPIO_AF11_CAN3);
+      break;
+    case CAN_MODE_GMLAN_CAN2:
+      // B5,B6: disable CAN2 mode
+      set_gpio_mode(GPIOB, 5, MODE_INPUT);
+      set_gpio_mode(GPIOB, 6, MODE_INPUT);
+
+      // B3,B4: disable GMLAN mode
+      set_gpio_mode(GPIOB, 3, MODE_INPUT);
+      set_gpio_mode(GPIOB, 4, MODE_INPUT);
+
+      // B12,B13: GMLAN mode
+      set_gpio_alternate(GPIOB, 12, GPIO_AF9_CAN2);
+      set_gpio_alternate(GPIOB, 13, GPIO_AF9_CAN2);
+
+      // A8,A15: normal CAN3 mode
+      set_gpio_alternate(GPIOA, 8, GPIO_AF11_CAN3);
+      set_gpio_alternate(GPIOA, 15, GPIO_AF11_CAN3);
+      break;
+    case CAN_MODE_GMLAN_CAN3:
+      // A8,A15: disable CAN3 mode
+      set_gpio_mode(GPIOA, 8, MODE_INPUT);
+      set_gpio_mode(GPIOA, 15, MODE_INPUT);
+
+      // B12,B13: disable GMLAN mode
+      set_gpio_mode(GPIOB, 12, MODE_INPUT);
+      set_gpio_mode(GPIOB, 13, MODE_INPUT);
+
+      // B3,B4: GMLAN mode
+      set_gpio_alternate(GPIOB, 3, GPIO_AF11_CAN3);
+      set_gpio_alternate(GPIOB, 4, GPIO_AF11_CAN3);
+
+      // B5,B6: normal CAN2 mode
+      set_gpio_alternate(GPIOB, 5, GPIO_AF9_CAN2);
+      set_gpio_alternate(GPIOB, 6, GPIO_AF9_CAN2);
+      break;
+    default:
+      print("Tried to set unsupported CAN mode: "); puth(mode); print("\n");
+      break;
   }
 }
 
-static uint32_t white_read_voltage_mV(void){
-  return adc_get_mV(12) * 11U;
+uint32_t white_read_current(void){
+  return adc_get_raw(ADCCHAN_CURRENT);
 }
 
-static uint32_t white_read_current_mA(void){
-  // This isn't in mA, but we're keeping it for backwards compatibility
-  return adc_get_raw(13);
-}
-
-static bool white_check_ignition(void){
+bool white_check_ignition(void){
   // ignition is on PA1
   return !get_gpio_input(GPIOA, 1);
 }
 
-static void white_grey_init(void) {
+void white_grey_common_init(void) {
   common_init_gpio();
 
   // C3: current sense
@@ -133,8 +186,8 @@ static void white_grey_init(void) {
       0        1        high voltage wakeup
       1        1        33kbit (normal)
   */
-  set_gpio_output(GPIOB, 14, 0);
-  set_gpio_output(GPIOB, 15, 0);
+  set_gpio_output(GPIOB, 14, 1);
+  set_gpio_output(GPIOB, 15, 1);
 
   // B7: K-line enable
   set_gpio_output(GPIOB, 7, 1);
@@ -152,6 +205,8 @@ static void white_grey_init(void) {
   set_gpio_alternate(GPIOC, 11, GPIO_AF7_USART3);
   set_gpio_pullup(GPIOC, 11, PULL_UP);
 
+  // Initialize RTC
+  rtc_init();
 
   // Enable CAN transceivers
   white_enable_can_transceivers(true);
@@ -165,51 +220,54 @@ static void white_grey_init(void) {
   white_set_can_mode(CAN_MODE_NORMAL);
 
   // Init usb power mode
+  uint32_t voltage = adc_get_mV(ADCCHAN_VIN) * VIN_READOUT_DIVIDER;
   // Init in CDP mode only if panda is powered by 12V.
   // Otherwise a PC would not be able to flash a standalone panda
-  if (white_read_voltage_mV() > 8000U) {  // 8V threshold
+  if (voltage > 8000U) {  // 8V threshold
     white_set_usb_power_mode(USB_POWER_CDP);
   } else {
     white_set_usb_power_mode(USB_POWER_CLIENT);
   }
-
-  // ESP/GPS off
-  set_gpio_output(GPIOC, 5, 0);
-  set_gpio_output(GPIOC, 14, 0);
 }
 
-static void white_grey_init_bootloader(void) {
-  // ESP/GPS off
-  set_gpio_output(GPIOC, 5, 0);
-  set_gpio_output(GPIOC, 14, 0);
+void white_init(void) {
+  white_grey_common_init();
+
+  // Set ESP off by default
+  current_board->set_gps_mode(GPS_DISABLED);
 }
 
-static harness_configuration white_harness_config = {
+const harness_configuration white_harness_config = {
   .has_harness = false
 };
 
-board board_white = {
-  .set_bootkick = unused_set_bootkick,
+const board board_white = {
+  .board_type = "White",
+  .board_tick = unused_board_tick,
   .harness_config = &white_harness_config,
+  .has_gps = false,
+  .has_hw_gmlan = true,
   .has_obd = false,
+  .has_lin = true,
   .has_spi = false,
   .has_canfd = false,
+  .has_rtc_battery = false,
   .fan_max_rpm = 0U,
-  .fan_max_pwm = 100U,
   .avdd_mV = 3300U,
   .fan_stall_recovery = false,
   .fan_enable_cooldown_time = 0U,
-  .init = white_grey_init,
-  .init_bootloader = white_grey_init_bootloader,
+  .init = white_init,
   .enable_can_transceiver = white_enable_can_transceiver,
   .enable_can_transceivers = white_enable_can_transceivers,
   .set_led = white_set_led,
+  .set_usb_power_mode = white_set_usb_power_mode,
+  .set_gps_mode = white_set_gps_mode,
   .set_can_mode = white_set_can_mode,
   .check_ignition = white_check_ignition,
-  .read_voltage_mV = white_read_voltage_mV,
-  .read_current_mA = white_read_current_mA,
+  .read_current = white_read_current,
   .set_fan_enabled = unused_set_fan_enabled,
   .set_ir_power = unused_set_ir_power,
+  .set_phone_power = unused_set_phone_power,
   .set_siren = unused_set_siren,
   .read_som_gpio = unused_read_som_gpio
 };

@@ -1,5 +1,9 @@
 #include <algorithm>
+#ifndef QCOM
 #include <filesystem>
+#else
+#include "filesystem.hpp"
+#endif
 #include <fstream>
 #include <map>
 #include <regex>
@@ -7,11 +11,12 @@
 #include <sstream>
 #include <vector>
 #include <mutex>
-#include <cstring>
 #include <iterator>
+#include <cstring>
+#include <clocale>
 
-#include "common.h"
-#include "common_dbc.h"
+#include "opendbc/can/common.h"
+#include "opendbc/can/common_dbc.h"
 
 std::regex bo_regexp(R"(^BO_ (\w+) (\w+) *: (\w+) (\w+))");
 std::regex sg_regexp(R"(^SG_ (\w+) : (\d+)\|(\d+)@(\d+)([\+|\-]) \(([0-9.+\-eE]+),([0-9.+\-eE]+)\) \[([0-9.+\-eE]+)\|([0-9.+\-eE]+)\] \"(.*)\" (.*))");
@@ -106,6 +111,11 @@ DBC* dbc_parse_from_stream(const std::string &dbc_name, std::istream &stream, Ch
   std::map<uint32_t, std::vector<Signal>> signals;
   DBC* dbc = new DBC;
   dbc->name = dbc_name;
+  #ifndef QCOM
+  std::setlocale(LC_NUMERIC, "C");
+  #else
+  setlocale(LC_NUMERIC, "C");
+  #endif
 
   // used to find big endian LSB from MSB and size
   std::vector<int> be_bits;
@@ -209,7 +219,11 @@ DBC* dbc_parse(const std::string& dbc_path) {
   std::ifstream infile(dbc_path);
   if (!infile) return nullptr;
 
+  #ifndef QCOM
   const std::string dbc_name = std::filesystem::path(dbc_path).filename();
+  #else
+  const std::string dbc_name = filesystem::path(dbc_path).filename().c_str();
+  #endif
 
   std::unique_ptr<ChecksumState> checksum(get_checksum(dbc_name));
   return dbc_parse_from_stream(dbc_name, infile, checksum.get());
@@ -229,7 +243,11 @@ const DBC* dbc_lookup(const std::string& dbc_name) {
   static std::map<std::string, DBC*> dbcs;
 
   std::string dbc_file_path = dbc_name;
+  #ifndef QCOM
   if (!std::filesystem::exists(dbc_file_path)) {
+  #else
+  if (!filesystem::exists(dbc_file_path)) {
+  #endif
     dbc_file_path = get_dbc_root_path() + "/" + dbc_name + ".dbc";
   }
 
@@ -244,6 +262,7 @@ const DBC* dbc_lookup(const std::string& dbc_name) {
 std::vector<std::string> get_dbc_names() {
   static const std::string& dbc_file_path = get_dbc_root_path();
   std::vector<std::string> dbcs;
+  #ifndef QCOM
   for (std::filesystem::directory_iterator i(dbc_file_path), end; i != end; i++) {
     if (!is_directory(i->path())) {
       std::string filename = i->path().filename();
@@ -252,5 +271,14 @@ std::vector<std::string> get_dbc_names() {
       }
     }
   }
+  #else
+	filesystem::recursive_directory_iterator beg_iter(dbc_file_path), end_iter;
+	for (; beg_iter != end_iter; ++beg_iter) {
+    std::string filename = beg_iter->path().filename().c_str();
+    if (!startswith(filename, "_") && endswith(filename, ".dbc")) {
+      dbcs.push_back(filename.substr(0, filename.length() - 4));
+    }
+	}
+  #endif
   return dbcs;
 }

@@ -7,8 +7,8 @@
 #include <gui/SurfaceComposerClient.h>
 #include <hardware/hwcomposer_defs.h>
 
-#include "selfdrive/common/util.h"
-#include "selfdrive/hardware/base.h"
+#include "common/util.h"
+#include "system/hardware/base.h"
 
 class HardwareEon : public HardwareNone {
 public:
@@ -69,5 +69,13 @@ public:
   }
   static void launch_tethering() {
     launch_activity("com.android.settings/.TetherSettings");
+  }
+  static void launch_vol() {
+    // am start -a android.settings.SOUND_SETTINGS --ez extra_prefs_show_button_bar true --es extra_prefs_set_next_text 'Close' --es extra_prefs_set_back_text 'Close'
+    launch_activity("com.android.settings/.Settings\\$SoundSettingsActivity");
+  }
+  static void launch_datetime() {
+    // am start -a android.settings.DATE_SETTINGS --ez extra_prefs_show_button_bar true --es extra_prefs_set_next_text 'Close' --es extra_prefs_set_back_text 'Close'
+    launch_activity("com.android.settings/.Settings\\$DateTimeSettingsActivity");
   }
 };

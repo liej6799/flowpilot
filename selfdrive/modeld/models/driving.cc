@@ -203,7 +203,7 @@ void fill_lateral_planner(cereal::ModelDataV2::Builder &framed, const LateralPla
     lateral_plan_solution_yaw_rate_std[i] = exp(model_lateral_planner_solution.std[i].yaw_rate);
   }
 
-  auto lateral_planner_solution = framed.initLateralPlannerSolution();
+  auto lateral_planner_solution = framed.initLateralPlannerSolutionDEPRECATED();
   lateral_planner_solution.setX(to_kj_array_ptr(lateral_plan_solution_x));
   lateral_planner_solution.setY(to_kj_array_ptr(lateral_plan_solution_y));
   lateral_planner_solution.setYaw(to_kj_array_ptr(lateral_plan_solution_yaw));

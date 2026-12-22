@@ -291,6 +291,8 @@ SConscript(['wrappers/SConscript'])
 
 SConscript(['selfdrive/controls/lib/lateral_mpc_lib/SConscript'])
 SConscript(['selfdrive/controls/lib/longitudinal_mpc_lib/SConscript'])
+SConscript(['selfdrive/controls/lib/legacy_lateral_mpc_lib/SConscript'])
+SConscript(['selfdrive/controls/lib/legacy_longitudinal_mpc_lib/SConscript'])
 
 # SConscript(['selfdrive/locationd/SConscript'])
 SConscript(['selfdrive/boardd/SConscript'])

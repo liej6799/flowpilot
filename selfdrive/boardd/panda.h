@@ -11,8 +11,7 @@
 #include "cereal/gen/cpp/car.capnp.h"
 #include "cereal/gen/cpp/log.capnp.h"
 #include "panda/board/health.h"
-#include "panda/board/can_declarations.h"
-#include "panda/board/can.h"
+#include "panda/board/can_definitions.h"
 #include "selfdrive/boardd/panda_comms.h"
 
 #define USB_TX_SOFT_LIMIT   (0x100U)

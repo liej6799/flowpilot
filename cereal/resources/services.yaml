@@ -252,4 +252,193 @@ services:
         log: true
         expectedFreq: 10
         decimation: 10
+
+    uiPlan:
+        keepLast: true
+        log: true
+        expectedFreq: 20
+        decimation: 40
+
+    driverStateV2:
+        keepLast: true
+        log: true
+        expectedFreq: 20
+        decimation: 10
+
+    roadEncodeIdx:
+        keepLast: true
+        log: false
+        expectedFreq: 20
+        decimation: 1
+
+    driverEncodeIdx:
+        keepLast: true
+        log: true
+        expectedFreq: 10
+        decimation: 1
+
+    wideRoadEncodeIdx:
+        keepLast: true
+        log: false
+        expectedFreq: 20
+        decimation: 1
+
+    qRoadEncodeIdx:
+        keepLast: true
+        log: false
+        expectedFreq: 20
+
+    androidLog:
+        keepLast: true
+        log: true
+        expectedFreq: 0
+
+    qcomGnss:
+        keepLast: true
+        log: true
+        expectedFreq: 2
+
+    gpsNMEA:
+        keepLast: true
+        log: true
+        expectedFreq: 9
+
+    gyroscope2:
+        keepLast: true
+        log: true
+        expectedFreq: 100
+        decimation: 100
+
+    accelerometer2:
+        keepLast: true
+        log: true
+        expectedFreq: 100
+        decimation: 100
+
+    magnetometer:
+        keepLast: true
+        log: true
+        expectedFreq: 25
+        decimation: 25
+
+    lightSensor:
+        keepLast: true
+        log: true
+        expectedFreq: 100
+        decimation: 100
+
+    temperatureSensor:
+        keepLast: true
+        log: true
+        expectedFreq: 2
+        decimation: 200
+
+    temperatureSensor2:
+        keepLast: true
+        log: true
+        expectedFreq: 2
+        decimation: 200
+
+    thumbnail:
+        keepLast: true
+        log: true
+        expectedFreq: 0.2
+        decimation: 1
+
+    navInstruction:
+        keepLast: true
+        log: true
+        expectedFreq: 1
+        decimation: 10
+
+    navRoute:
+        keepLast: true
+        log: true
+        expectedFreq: 0
+
+    navThumbnail:
+        keepLast: true
+        log: true
+        expectedFreq: 0
+
+    navModel:
+        keepLast: true
+        log: true
+        expectedFreq: 2
+        decimation: 4
+
+    mapRenderState:
+        keepLast: true
+        log: true
+        expectedFreq: 2
+        decimation: 1
+
+    userFlag:
+        keepLast: true
+        log: true
+        expectedFreq: 0
+        decimation: 1
+
+    microphone:
+        keepLast: true
+        log: true
+        expectedFreq: 10
+        decimation: 10
+
+    uiDebug:
+        keepLast: true
+        log: true
+        expectedFreq: 0
+        decimation: 1
+
+    roadEncodeData:
+        keepLast: true
+        log: false
+        expectedFreq: 20
+
+    driverEncodeData:
+        keepLast: true
+        log: false
+        expectedFreq: 20
+
+    wideRoadEncodeData:
+        keepLast: true
+        log: false
+        expectedFreq: 20
+
+    qRoadEncodeData:
+        keepLast: true
+        log: false
+        expectedFreq: 20
+
+    livestreamWideRoadEncodeIdx:
+        keepLast: true
+        log: false
+        expectedFreq: 20
+
+    livestreamRoadEncodeIdx:
+        keepLast: true
+        log: false
+        expectedFreq: 20
+
+    livestreamDriverEncodeIdx:
+        keepLast: true
+        log: false
+        expectedFreq: 20
+
+    livestreamWideRoadEncodeData:
+        keepLast: true
+        log: false
+        expectedFreq: 20
+
+    livestreamRoadEncodeData:
+        keepLast: true
+        log: false
+        expectedFreq: 20
+
+    livestreamDriverEncodeData:
+        keepLast: true
+        log: false
+        expectedFreq: 20
+
     

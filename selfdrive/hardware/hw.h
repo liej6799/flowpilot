@@ -1,21 +1,18 @@
 #pragma once
 
-#include "selfdrive/hardware/base.h"
+#include <string>
+
+#include "system/hardware/base.h"
 #include "common/util.h"
 
-#ifdef QCOM
-#include "selfdrive/hardware/eon/hardware.h"
-#define Hardware HardwareEon
-#elif QCOM2
-#include "selfdrive/hardware/tici/hardware.h"
+#if QCOM2
+#include "system/hardware/tici/hardware.h"
 #define Hardware HardwareTici
+#elif QCOM
+#include "system/hardware/eon/hardware.h"
+#define Hardware HardwareEon
 #else
-class HardwarePC : public HardwareNone {
-public:
-  static std::string get_os_version() { return "openpilot for PC"; }
-  static bool PC() { return true; }
-  static bool TICI() { return util::getenv("TICI", 0) == 1; }
-};
+#include "system/hardware/pc/hardware.h"
 #define Hardware HardwarePC
 #endif
 
@@ -27,7 +24,7 @@ inline std::string log_root() {
   return Hardware::PC() ? util::getenv("HOME") + "/.comma/media/0/realdata" : "/data/media/0/realdata";
 }
 inline std::string params() {
-  return Hardware::PC() ? util::getenv("HOME") + "/.comma/params" : "/data/params";
+  return Hardware::PC() ? util::getenv("PARAMS_ROOT", util::getenv("HOME") + "/.comma/params") : "/data/params";
 }
 inline std::string rsa_file() {
   return Hardware::PC() ? util::getenv("HOME") + "/.comma/persist/comma/id_rsa" : "/persist/comma/id_rsa";

@@ -2782,7 +2782,7 @@ public final class CarDefinitions {
         switch(_getShortField(30)) {
           case 0 : return ai.flow.definitions.CarDefinitions.CarParams.SteerControlType.TORQUE;
           case 1 : return ai.flow.definitions.CarDefinitions.CarParams.SteerControlType.ANGLE;
-          case 2 : return ai.flow.definitions.CarDefinitions.CarParams.SteerControlType.CURVATURE;
+          case 2 : return ai.flow.definitions.CarDefinitions.CarParams.SteerControlType.CURVATURE_D_E_P_R_E_C_A_T_E_D;
           default: return ai.flow.definitions.CarDefinitions.CarParams.SteerControlType._NOT_IN_SCHEMA;
         }
       }
@@ -3312,7 +3312,7 @@ public final class CarDefinitions {
         switch(_getShortField(30)) {
           case 0 : return ai.flow.definitions.CarDefinitions.CarParams.SteerControlType.TORQUE;
           case 1 : return ai.flow.definitions.CarDefinitions.CarParams.SteerControlType.ANGLE;
-          case 2 : return ai.flow.definitions.CarDefinitions.CarParams.SteerControlType.CURVATURE;
+          case 2 : return ai.flow.definitions.CarDefinitions.CarParams.SteerControlType.CURVATURE_D_E_P_R_E_C_A_T_E_D;
           default: return ai.flow.definitions.CarDefinitions.CarParams.SteerControlType._NOT_IN_SCHEMA;
         }
       }
@@ -4610,7 +4610,7 @@ public final class CarDefinitions {
     public enum SteerControlType {
       TORQUE,
       ANGLE,
-      CURVATURE,
+      CURVATURE_D_E_P_R_E_C_A_T_E_D,
       _NOT_IN_SCHEMA,
     }
 
@@ -10807,12 +10807,13 @@ public static final org.capnproto.SegmentReader b_d661512be2def77f =
    "\u0015\u0000\u0000\u0000\u0032\u0000\u0000\u0000" +
    "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000" +
    "\u0002\u0000\u0000\u0000\u0000\u0000\u0000\u0000" +
-   "\r\u0000\u0000\u0000\u0052\u0000\u0000\u0000" +
+   "\r\u0000\u0000\u0000\u00a2\u0000\u0000\u0000" +
    "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000" +
    "\u0074\u006f\u0072\u0071\u0075\u0065\u0000\u0000" +
    "\u0061\u006e\u0067\u006c\u0065\u0000\u0000\u0000" +
    "\u0063\u0075\u0072\u0076\u0061\u0074\u0075\u0072" +
-   "\u0065\u0000\u0000\u0000\u0000\u0000\u0000\u0000" + "");
+   "\u0065\u0044\u0045\u0050\u0052\u0045\u0043\u0041" +
+   "\u0054\u0045\u0044\u0000\u0000\u0000\u0000\u0000" + "");
 public static final org.capnproto.SegmentReader b_8f162eeb14bfc0ec =
    org.capnproto.GeneratedClassSupport.decodeRawBytes(
    "\u0000\u0000\u0000\u0000\u0005\u0000\u0006\u0000" +

@@ -1,31 +1,24 @@
 import os
-from flowpilot_compat.path import flowpilot_root
-from system.hardware import PC
-from flowpilot_compat.path import external_android_storage
-from flowpilot_compat.system import is_android
+from pathlib import Path
+from openpilot.selfdrive.hardware import PC
 
 if os.environ.get('LOG_ROOT', False):
   ROOT = os.environ['LOG_ROOT']
+elif PC:
+  ROOT = os.path.join(str(Path.home()), ".comma", "media", "0", "realdata")
 else:
-  ROOT = os.path.join(flowpilot_root(), ".flowdrive", "media", "0", "realdata")
+  ROOT = '/data/media/0/realdata/'
 
-if is_android():
-  VIDEO_LOGS = os.path.join(external_android_storage(), "flowpilot", ".flowdrive", "media", "0", "videos")
-else:
-  VIDEO_LOGS = os.path.join(os.path.dirname(ROOT), "videos")
-os.makedirs(ROOT, exist_ok=True)
-os.makedirs(VIDEO_LOGS, exist_ok=True)
-
-VIDEO_EXTENSION = "mp4"
-LOG_FORMAT = "%Y-%m-%d--%H-%M-%S.%f"
-VIDEO_LOG_FORMAT = f"%Y-%m-%d--%H-%M-%S.%f.{VIDEO_EXTENSION}"
 
 CAMERA_FPS = 20
 SEGMENT_LENGTH = 60
 
 STATS_DIR_FILE_LIMIT = 10000
 STATS_SOCKET = "ipc:///tmp/stats"
-STATS_DIR = os.path.join(flowpilot_root(), ".flowdrive", "stats")
+if PC:
+  STATS_DIR = os.path.join(str(Path.home()), ".comma", "stats")
+else:
+  STATS_DIR = "/data/stats/"
 STATS_FLUSH_TIME_S = 60
 
 def get_available_percent(default=None):

@@ -44,7 +44,7 @@ class HardwareBase(ABC):
     pass
 
   @abstractmethod
-  def get_imei(self, slot):
+  def get_imei(self, slot) -> str:
     pass
 
   @abstractmethod
@@ -79,35 +79,11 @@ class HardwareBase(ABC):
     pass
 
   @abstractmethod
-  def get_battery_capacity(self):
-    pass
-
-  @abstractmethod
-  def get_battery_status(self):
-    pass
-
-  @abstractmethod
-  def get_battery_current(self):
-    pass
-
-  @abstractmethod
-  def get_battery_voltage(self):
-    pass
-
-  @abstractmethod
-  def get_battery_charging(self):
-    pass
-
-  @abstractmethod
-  def set_battery_charging(self, on):
-    pass
-
-  @abstractmethod
-  def get_usb_present(self):
-    pass
-
-  @abstractmethod
   def get_current_power_draw(self):
+    pass
+
+  @abstractmethod
+  def get_som_power_draw(self):
     pass
 
   @abstractmethod
@@ -159,6 +135,14 @@ class HardwareBase(ABC):
   def get_networks(self):
     pass
 
-  @abstractmethod
-  def get_ip_address(self):
+  def has_internal_panda(self) -> bool:
+    return False
+
+  def reset_internal_panda(self):
     pass
+
+  def recover_internal_panda(self):
+    pass
+
+  def get_modem_data_usage(self):
+    return -1, -1

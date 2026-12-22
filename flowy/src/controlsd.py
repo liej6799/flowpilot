@@ -6,7 +6,9 @@ import runpy
 os.environ["BASEDIR"] = "./"
 
 import system.version
-system.version.get_short_branch = lambda x: "Release"
+import openpilot.system.version
+system.version.get_short_branch = lambda *args, **kwargs: "Release"
+openpilot.system.version.get_short_branch = lambda *args, **kwargs: "Release"
 
 import time
 from flowpilot_compat.params import Params

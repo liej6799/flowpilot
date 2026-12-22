@@ -4,7 +4,7 @@ from libcpp.vector cimport vector
 from libcpp.string cimport string
 from libcpp cimport bool
 
-cdef extern from "opendbc/can/common.h":
+cdef extern from "panda.h":
   cdef struct can_frame:
     long address
     string dat

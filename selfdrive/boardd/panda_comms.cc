@@ -8,9 +8,6 @@
 static int init_usb_ctx(libusb_context **context) {
   assert(context != nullptr);
 
-  #ifdef LIBUSB_OPTION_WEAK_AUTHORITY // present in special proot android build.
-    libusb_set_option(NULL, LIBUSB_OPTION_WEAK_AUTHORITY);
-  #endif
   int err = libusb_init(context);
   if (err != 0) {
     LOGE("libusb initialization error");
@@ -80,18 +77,14 @@ fail:
 }
 
 PandaUsbHandle::PandaUsbHandle(int fd) : PandaCommsHandle(fd) {
-  // init libusb
   libusb_device *device = NULL;
   int ret;
   libusb_set_option(ctx, LIBUSB_OPTION_NO_DEVICE_DISCOVERY, NULL);
   int err = init_usb_ctx(&ctx);
   if (err != 0) { goto fail; }
 
-  // connect by file descriptor
   ret = libusb_wrap_sys_device(ctx, (intptr_t) fd, &dev_handle);
-  if (dev_handle == NULL){
-    goto fail;
-  }
+  if (dev_handle == NULL) { goto fail; }
 
   device = libusb_get_device(dev_handle);
   libusb_device_descriptor desc;
@@ -100,9 +93,9 @@ PandaUsbHandle::PandaUsbHandle(int fd) : PandaCommsHandle(fd) {
     unsigned char desc_serial[26] = { 0 };
     ret = libusb_get_string_descriptor_ascii(dev_handle, desc.iSerialNumber, desc_serial, std::size(desc_serial));
     if (ret < 0) { goto fail; }
-    hw_serial = std::string((char *)desc_serial, ret).c_str();
+    hw_serial = std::string((char *)desc_serial, ret);
   }
-  
+
   if (libusb_kernel_driver_active(dev_handle, 0) == 1) {
     libusb_detach_kernel_driver(dev_handle, 0);
   }
@@ -243,7 +236,7 @@ int PandaUsbHandle::bulk_write(unsigned char endpoint, unsigned char* data, int 
     } else if (err != 0 || length != transferred) {
       handle_usb_issue(err, __func__);
     }
-  } while(err != 0 && connected);
+  } while (err != 0 && connected);
 
   return transferred;
 }
@@ -270,7 +263,7 @@ int PandaUsbHandle::bulk_read(unsigned char endpoint, unsigned char* data, int l
       handle_usb_issue(err, __func__);
     }
 
-  } while(err != 0 && connected);
+  } while (err != 0 && connected);
 
   return transferred;
 }

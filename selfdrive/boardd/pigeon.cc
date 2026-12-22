@@ -136,6 +136,7 @@ void Pigeon::init() {
     if (!send_with_ack("\xB5\x62\x06\x01\x03\x00\x02\x13\x01\x20\x6C"s)) continue;
     if (!send_with_ack("\xB5\x62\x06\x01\x03\x00\x0A\x09\x01\x1E\x70"s)) continue;
     if (!send_with_ack("\xB5\x62\x06\x01\x03\x00\x0A\x0B\x01\x20\x74"s)) continue;
+    if (!send_with_ack("\xB5\x62\x06\x01\x03\x00\x01\x35\x01\x41\xAD"s)) continue;
 
     // check the backup restore status
     send("\xB5\x62\x09\x14\x00\x00\x1D\x60"s);
@@ -186,8 +187,8 @@ void PandaPigeon::connect(Panda * p) {
 }
 
 void PandaPigeon::set_baud(int baud) {
-  panda->handle->control_write(0xe2, 1, 0);
-  panda->handle->control_write(0xe4, 1, baud/300);
+  panda->control_write(0xe2, 1, 0);
+  panda->control_write(0xe4, 1, baud/300);
 }
 
 void PandaPigeon::send(const std::string &s) {
@@ -200,7 +201,7 @@ void PandaPigeon::send(const std::string &s) {
     int ll = std::min(0x20, len-i);
     memcpy(&a[1], &dat[i], ll);
 
-    panda->handle->bulk_write(2, a, ll+1);
+    panda->bulk_write(2, a, ll+1);
   }
 }
 
@@ -209,7 +210,7 @@ std::string PandaPigeon::receive() {
   r.reserve(0x1000 + 0x40);
   unsigned char dat[0x40];
   while (r.length() < 0x1000) {
-    int len = panda->handle->control_read(0xe0, 1, 0, dat, sizeof(dat));
+    int len = panda->control_read(0xe0, 1, 0, dat, sizeof(dat));
     if (len <= 0) break;
     r.append((char*)dat, len);
   }
@@ -218,7 +219,7 @@ std::string PandaPigeon::receive() {
 }
 
 void PandaPigeon::set_power(bool power) {
-  panda->handle->control_write(0xd9, power, 0);
+  panda->control_write(0xd9, power, 0);
 }
 
 PandaPigeon::~PandaPigeon() {

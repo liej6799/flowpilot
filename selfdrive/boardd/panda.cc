@@ -4,19 +4,39 @@
 
 #include <cassert>
 #include <stdexcept>
+#include <vector>
 
 #include "cereal/messaging/messaging.h"
 #include "common/swaglog.h"
 #include "common/util.h"
 
 Panda::Panda(std::string serial, uint32_t bus_offset) : bus_offset(bus_offset) {
-
-  handle = std::make_unique<PandaUsbHandle>(serial);
+  // try USB first, then SPI
+  try {
+    handle = std::make_unique<PandaUsbHandle>(serial);
+    LOGW("connected to %s over USB", serial.c_str());
+  } catch (std::exception &e) {
+#ifndef QCOM
+#ifndef __APPLE__
+    handle = std::make_unique<PandaSpiHandle>(serial);
+    LOGW("connected to %s over SPI", serial.c_str());
+#else
+    throw e;
+#endif
+#endif
+  }
 
   hw_type = get_hw_type();
-
-  // assert((hw_type != cereal::PandaState::PandaType::WHITE_PANDA) &&
-  //        (hw_type != cereal::PandaState::PandaType::GREY_PANDA));
+  #ifdef QCOM
+  if (hw_type == cereal::PandaState::PandaType::WHITE_PANDA || hw_type == cereal::PandaState::PandaType::GREY_PANDA) {
+    has_gps = hw_type == cereal::PandaState::PandaType::GREY_PANDA;
+    hw_type = cereal::PandaState::PandaType::BLACK_PANDA;
+  }
+  // rick - do it in defined(QCOM) only, otherwise has_gps is unused
+  if (hw_type == cereal::PandaState::PandaType::RED_PANDA || hw_type == cereal::PandaState::PandaType::RED_PANDA_V2) {
+    has_gps = false;
+  }
+  #endif
 
   has_rtc = (hw_type == cereal::PandaState::PandaType::UNO) ||
             (hw_type == cereal::PandaState::PandaType::DOS) ||
@@ -28,21 +48,15 @@ Panda::Panda(std::string serial, uint32_t bus_offset) : bus_offset(bus_offset) {
 }
 
 Panda::Panda(int fd, uint32_t bus_offset) : bus_offset(bus_offset) {
-  
   handle = std::make_unique<PandaUsbHandle>(fd);
+  LOGW("connected to fd %d over USB", fd);
 
   hw_type = get_hw_type();
-
-  // assert((hw_type != cereal::PandaState::PandaType::WHITE_PANDA) &&
-  //        (hw_type != cereal::PandaState::PandaType::GREY_PANDA));
-
   has_rtc = (hw_type == cereal::PandaState::PandaType::UNO) ||
             (hw_type == cereal::PandaState::PandaType::DOS) ||
             (hw_type == cereal::PandaState::PandaType::TRES);
 
   can_reset_communications();
-
-  return;
 }
 
 bool Panda::connected() {
@@ -57,8 +71,21 @@ std::string Panda::hw_serial() {
   return handle->hw_serial;
 }
 
-std::vector<std::string> Panda::list() {
+std::vector<std::string> Panda::list(bool usb_only) {
   std::vector<std::string> serials = PandaUsbHandle::list();
+
+#ifndef QCOM
+#ifndef __APPLE__
+  if (!usb_only) {
+    for (auto s : PandaSpiHandle::list()) {
+      if (std::find(serials.begin(), serials.end(), s) == serials.end()) {
+        serials.push_back(s);
+      }
+    }
+  }
+#endif
+#endif
+
   return serials;
 }
 
@@ -153,6 +180,19 @@ std::optional<std::string> Panda::get_serial() {
   char serial_buf[17] = {'\0'};
   int err = handle->control_read(0xd0, 0, 0, (uint8_t*)serial_buf, 16);
   return err >= 0 ? std::make_optional(serial_buf) : std::nullopt;
+}
+
+bool Panda::up_to_date() {
+  if (auto fw_sig = get_firmware_version()) {
+    for (auto fn : { "panda.bin.signed", "panda_h7.bin.signed" }) {
+      auto content = util::read_file(std::string("../../panda/board/obj/") + fn);
+      if (content.size() >= fw_sig->size() &&
+          memcmp(content.data() + content.size() - fw_sig->size(), fw_sig->data(), fw_sig->size()) == 0) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 void Panda::set_power_saving(bool power_saving) {
@@ -307,3 +347,21 @@ uint8_t Panda::calculate_checksum(uint8_t *data, uint32_t len) {
   }
   return checksum;
 }
+
+#ifdef QCOM
+void Panda::set_usb_power_mode(cereal::PeripheralState::UsbPowerMode power_mode) {
+  handle->control_write(0xe6, (uint16_t)power_mode, 0);
+}
+
+int Panda::control_write(uint8_t request, uint16_t param1, uint16_t param2) {
+  return handle->control_write(request, param1, param2);
+}
+
+int Panda::control_read(uint8_t request, uint16_t param1, uint16_t param2, unsigned char *data, uint16_t length) {
+  return handle->control_read(request, param1, param2, data, length);
+}
+
+int Panda::bulk_write(unsigned char endpoint, unsigned char* data, int length) {
+  return handle->bulk_write(endpoint, data, length);
+}
+#endif

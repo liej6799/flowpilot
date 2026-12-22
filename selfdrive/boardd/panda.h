@@ -6,6 +6,7 @@
 #include <list>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "cereal/gen/cpp/car.capnp.h"
@@ -42,9 +43,10 @@ struct can_frame {
 
 
 class Panda {
+private:
+  std::unique_ptr<PandaCommsHandle> handle;
 
 public:
-  std::unique_ptr<PandaCommsHandle> handle;
   Panda(std::string serial="", uint32_t bus_offset=0);
   Panda(int fd, uint32_t bus_offset=0);
 
@@ -57,7 +59,7 @@ public:
   std::string hw_serial();
 
   // Static functions
-  static std::vector<std::string> list();
+  static std::vector<std::string> list(bool usb_only=false);
 
   // Panda functionality
   cereal::PandaState::PandaType get_hw_type();
@@ -72,6 +74,7 @@ public:
   std::optional<can_health_t> get_can_state(uint16_t can_number);
   void set_loopback(bool loopback);
   std::optional<std::vector<uint8_t>> get_firmware_version();
+  bool up_to_date();
   std::optional<std::string> get_serial();
   void set_power_saving(bool power_saving);
   void enable_deepsleep();
@@ -82,6 +85,14 @@ public:
   void can_send(capnp::List<cereal::CanData>::Reader can_data_list);
   bool can_receive(std::vector<can_frame>& out_vec);
   void can_reset_communications();
+  #ifdef QCOM
+  void set_usb_power_mode(cereal::PeripheralState::UsbPowerMode power_mode);
+  void set_pigeon_baud(int baud);
+  bool has_gps = true;
+  int control_write(uint8_t request, uint16_t param1, uint16_t param2);
+  int control_read(uint8_t request, uint16_t param1, uint16_t param2, unsigned char *data, uint16_t length);
+  int bulk_write(unsigned char endpoint, unsigned char* data, int length);
+  #endif
 
 protected:
   // for unit tests

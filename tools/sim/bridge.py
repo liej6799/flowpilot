@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import math
+import os
 import signal
 import threading
 import time
@@ -9,33 +10,37 @@ from typing import Any
 
 import carla  # pylint: disable=import-error
 import numpy as np
+import pyopencl as cl
+import pyopencl.array as cl_array
 
 import cereal.messaging as messaging
-from common.transformations.camera import eon_f_frame_size, tici_f_frame_size
-from common.transformations.camera import eon_fcam_intrinsics, tici_fcam_intrinsics, tici_ecam_intrinsics
 from cereal import log
+from cereal.visionipc import VisionIpcServer, VisionStreamType
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.numpy_fast import clip
 from openpilot.common.params import Params
 from openpilot.common.realtime import DT_DMON, Ratekeeper
-from selfdrive.car.honda.values import CruiseButtons
-from tools.sim.lib.can import can_function
+from openpilot.selfdrive.car.honda.values import CruiseButtons
+from openpilot.selfdrive.test.helpers import set_params_enabled
+from openpilot.tools.sim.lib.can import can_function
 
+W, H = 1928, 1208
 REPEAT_COUNTER = 5
 PRINT_DECIMATION = 100
 STEER_RATIO = 15.
 
-pm = messaging.PubMaster(['roadCameraState', 'roadCameraBuffer', 'wideRoadCameraState', 
-                          'wideRoadCameraBuffer', 'sensorEvents', 'can', 'gpsLocationExternal', 
-                          'accelerometer', 'gyroscope'])
+pm = messaging.PubMaster(['roadCameraState', 'wideRoadCameraState', 'accelerometer', 'gyroscope', 'can', "gpsLocationExternal"])
 sm = messaging.SubMaster(['carControl', 'controlsState'])
 
 def parse_args(add_args=None):
-  parser = argparse.ArgumentParser(description='Bridge between CARLA and flowpilot.')
+  parser = argparse.ArgumentParser(description='Bridge between CARLA and openpilot.')
   parser.add_argument('--joystick', action='store_true')
   parser.add_argument('--high_quality', action='store_true')
+  parser.add_argument('--dual_camera', action='store_true')
   parser.add_argument('--town', type=str, default='Town04_Opt')
   parser.add_argument('--spawn_point', dest='num_selected_spawn_point', type=int, default=16)
+  parser.add_argument('--host', dest='host', type=str, default='127.0.0.1')
+  parser.add_argument('--port', dest='port', type=int, default=2000)
 
   return parser.parse_args(add_args)
 
@@ -63,47 +68,60 @@ def steer_rate_limit(old, new):
 
 
 class Camerad:
-  def __init__(self):
+  def __init__(self, dual_camera):
     self.frame_road_id = 0
     self.frame_wide_id = 0
-    self.frame_road_size = None
-    self.frame_wide_size = None
-    self.wide_intrinsics = None
-    self.road_intrinsics = None
+    self.vipc_server = VisionIpcServer("camerad")
+
+    self.vipc_server.create_buffers(VisionStreamType.VISION_STREAM_ROAD, 5, False, W, H)
+    if dual_camera:
+      self.vipc_server.create_buffers(VisionStreamType.VISION_STREAM_WIDE_ROAD, 5, False, W, H)
+    self.vipc_server.start_listener()
+
+    # set up for pyopencl rgb to yuv conversion
+    self.ctx = cl.create_some_context()
+    self.queue = cl.CommandQueue(self.ctx)
+    cl_arg = f" -DHEIGHT={H} -DWIDTH={W} -DRGB_STRIDE={W * 3} -DUV_WIDTH={W // 2} -DUV_HEIGHT={H // 2} -DRGB_SIZE={W * H} -DCL_DEBUG "
+
+    kernel_fn = os.path.join(BASEDIR, "tools/sim/rgb_to_nv12.cl")
+    with open(kernel_fn) as f:
+      prg = cl.Program(self.ctx, f.read()).build(cl_arg)
+      self.krnl = prg.rgb_to_nv12
+    self.Wdiv4 = W // 4 if (W % 4 == 0) else (W + (4 - W % 4)) // 4
+    self.Hdiv4 = H // 4 if (H % 4 == 0) else (H + (4 - H % 4)) // 4
 
   def cam_callback_road(self, image):
-    self._cam_callback(image, self.frame_road_id, self.frame_road_size, self.road_intrinsics,
-                      'roadCameraState', 'roadCameraBuffer')
+    self._cam_callback(image, self.frame_road_id, 'roadCameraState', VisionStreamType.VISION_STREAM_ROAD)
     self.frame_road_id += 1
-  
+
   def cam_callback_wide_road(self, image):
-    self._cam_callback(image, self.frame_wide_id, self.frame_wide_size, self.wide_intrinsics,
-                      'wideRoadCameraState', 'wideRoadCameraBuffer')
+    self._cam_callback(image, self.frame_wide_id, 'wideRoadCameraState', VisionStreamType.VISION_STREAM_WIDE_ROAD)
     self.frame_wide_id += 1
 
-  def _cam_callback(self, image, frame_id, fram_size, intrinsics, state_topic, buffer_topic):
-    W, H = fram_size
+  def _cam_callback(self, image, frame_id, pub_type, yuv_type):
     img = np.frombuffer(image.raw_data, dtype=np.dtype("uint8"))
     img = np.reshape(img, (H, W, 4))
     img = img[:, :, [0, 1, 2]].copy()
 
-    dat = messaging.new_message(state_topic)
+    # convert RGB frame to YUV
+    rgb = np.reshape(img, (H, W * 3))
+    rgb_cl = cl_array.to_device(self.queue, rgb)
+    yuv_cl = cl_array.empty_like(rgb_cl)
+    self.krnl(self.queue, (np.int32(self.Wdiv4), np.int32(self.Hdiv4)), None, rgb_cl.data, yuv_cl.data).wait()
+    yuv = np.resize(yuv_cl.get(), rgb.size // 2)
+    eof = int(frame_id * 0.05 * 1e9)
+
+    self.vipc_server.send(yuv_type, yuv.data.tobytes(), frame_id, eof, eof)
+
+    dat = messaging.new_message(pub_type)
     msg = {
       "frameId": frame_id,
-      "intrinsics": intrinsics
+      "transform": [1.0, 0.0, 0.0,
+                    0.0, 1.0, 0.0,
+                    0.0, 0.0, 1.0]
     }
-    setattr(dat, state_topic, msg)
-    pm.send(state_topic, dat)
-
-    dat = messaging.new_message(buffer_topic)
-    msg = {
-      "frameHeight": H,
-      "frameWidth": W,
-      "image": img.tobytes(),
-      "encoding": log.FrameBuffer.Encoding.rgb
-    }
-    setattr(dat, buffer_topic, msg)
-    pm.send(buffer_topic, dat)
+    setattr(dat, pub_type, msg)
+    pm.send(pub_type, dat)
 
 def imu_callback(imu, vehicle_state):
   # send 5x since 'sensor_tick' doesn't seem to work. limited by the world tick?
@@ -127,6 +145,7 @@ def imu_callback(imu, vehicle_state):
     pm.send('gyroscope', dat)
     time.sleep(0.01)
 
+
 def panda_state_function(vs: VehicleState, exit_event: threading.Event):
   pm = messaging.PubMaster(['pandaStates'])
   while not exit_event.is_set():
@@ -136,7 +155,7 @@ def panda_state_function(vs: VehicleState, exit_event: threading.Event):
       'ignitionLine': vs.ignition,
       'pandaType': "blackPanda",
       'controlsAllowed': True,
-      'safetyModel': 'hondaNidec',
+      'safetyModel': 'hondaNidec'
     }
     pm.send('pandaStates', dat)
     time.sleep(0.5)
@@ -189,12 +208,15 @@ def gps_callback(gps, vehicle_state):
 
 
 def fake_driver_monitoring(exit_event: threading.Event):
-  pm = messaging.PubMaster(['driverState', 'driverMonitoringState'])
+  pm = messaging.PubMaster(['driverStateV2', 'driverMonitoringState'])
   while not exit_event.is_set():
     # dmonitoringmodeld output
-    dat = messaging.new_message('driverState')
-    dat.driverState.faceProb = 1.0
-    pm.send('driverState', dat)
+    dat = messaging.new_message('driverStateV2')
+    dat.driverStateV2.leftDriverData.faceOrientation = [0., 0., 0.]
+    dat.driverStateV2.leftDriverData.faceProb = 1.0
+    dat.driverStateV2.rightDriverData.faceOrientation = [0., 0., 0.]
+    dat.driverStateV2.rightDriverData.faceProb = 1.0
+    pm.send('driverStateV2', dat)
 
     # dmonitoringd output
     dat = messaging.new_message('driverMonitoringState')
@@ -216,8 +238,8 @@ def can_function_runner(vs: VehicleState, exit_event: threading.Event):
     i += 1
 
 
-def connect_carla_client():
-  client = carla.Client("127.0.0.1", 2000)
+def connect_carla_client(host: str, port: int):
+  client = carla.Client(host, port)
   client.set_timeout(5)
   return client
 
@@ -225,11 +247,15 @@ def connect_carla_client():
 class CarlaBridge:
 
   def __init__(self, arguments):
+    set_params_enabled()
+
+    self.params = Params()
+
     msg = messaging.new_message('liveCalibration')
     msg.liveCalibration.validBlocks = 20
     msg.liveCalibration.rpyCalib = [0.0, 0.0, 0.0]
-    self.params = Params()
     self.params.put("CalibrationParams", msg.to_bytes())
+    self.params.put_bool("DisengageOnAccelerator", True)
 
     self._args = arguments
     self._carla_objects = []
@@ -270,7 +296,7 @@ class CarlaBridge:
       self.close()
 
   def _run(self, q: Queue):
-    client = connect_carla_client()
+    client = connect_carla_client(self._args.host, self._args.port)
     world = client.load_world(self._args.town)
 
     settings = world.get_settings()
@@ -293,6 +319,7 @@ class CarlaBridge:
     world_map = world.get_map()
 
     vehicle_bp = blueprint_library.filter('vehicle.tesla.*')[1]
+    vehicle_bp.set_attribute('role_name', 'hero')
     spawn_points = world_map.get_spawn_points()
     assert len(spawn_points) > self._args.num_selected_spawn_point, f'''No spawn point {self._args.num_selected_spawn_point}, try a value between 0 and
       {len(spawn_points)} for this town.'''
@@ -312,8 +339,7 @@ class CarlaBridge:
 
     transform = carla.Transform(carla.Location(x=0.8, z=1.13))
 
-    def create_camera(fov, frame_size, callback):
-      W, H = frame_size
+    def create_camera(fov, callback):
       blueprint = blueprint_library.find('sensor.camera.rgb')
       blueprint.set_attribute('image_size_x', str(W))
       blueprint.set_attribute('image_size_y', str(H))
@@ -324,27 +350,17 @@ class CarlaBridge:
       camera.listen(callback)
       return camera
 
-    self._camerad = Camerad()
+    self._camerad = Camerad(self._args.dual_camera)
 
-    if self.params.get_bool("F3"):
-      wide_road_camera = create_camera(120, tici_f_frame_size, callback=self._camerad.cam_callback_wide_road)
-      self._camerad.frame_wide_size = tici_f_frame_size
-      self._camerad.wide_intrinsics = tici_ecam_intrinsics.flatten().tolist()
-      self._carla_objects.append(wide_road_camera)
-      if not self.params.get_bool("WideCameraOnly"):
-        road_camera = create_camera(40, tici_f_frame_size, callback=self._camerad.cam_callback_road)  
-        self._camerad.frame_road_size = tici_f_frame_size
-        self._camerad.road_intrinsics = tici_fcam_intrinsics.flatten().tolist()
-        self._carla_objects.append(road_camera)
-    else:
-      road_camera = create_camera(70, eon_f_frame_size, callback=self._camerad.cam_callback_road)
-      self._camerad.frame_road_size = eon_f_frame_size
-      self._camerad.road_intrinsics = eon_fcam_intrinsics.flatten().tolist()
-      self._carla_objects.append(road_camera)
+    if self._args.dual_camera:
+      road_wide_camera = create_camera(fov=120, callback=self._camerad.cam_callback_wide_road)  # fov bigger than 120 shows unwanted artifacts
+      self._carla_objects.append(road_wide_camera)
+    road_camera = create_camera(fov=40, callback=self._camerad.cam_callback_road)
+    self._carla_objects.append(road_camera)
 
     vehicle_state = VehicleState()
 
-    # reenable IMU
+    # re-enable IMU
     imu_bp = blueprint_library.find('sensor.other.imu')
     imu_bp.set_attribute('sensor_tick', '0.01')
     imu = world.spawn_actor(imu_bp, transform, attach_to=vehicle)
@@ -353,6 +369,7 @@ class CarlaBridge:
     gps_bp = blueprint_library.find('sensor.other.gnss')
     gps = world.spawn_actor(gps_bp, transform, attach_to=vehicle)
     gps.listen(lambda gps: gps_callback(gps, vehicle_state))
+    self.params.put_bool("UbloxAvailable", True)
 
     self._carla_objects.extend([imu, gps])
     # launch fake car threads
@@ -361,7 +378,6 @@ class CarlaBridge:
     self._threads.append(threading.Thread(target=fake_driver_monitoring, args=(self._exit_event,)))
     self._threads.append(threading.Thread(target=can_function_runner, args=(vehicle_state, self._exit_event,)))
     for t in self._threads:
-      t.setDaemon(True)    
       t.start()
 
     # init
@@ -386,7 +402,7 @@ class CarlaBridge:
       world.tick()
 
     # loop
-    rk = Ratekeeper(100, print_delay_threshold=None)
+    rk = Ratekeeper(100, print_delay_threshold=0.05)
 
     while self._keep_alive:
       # 1. Read the throttle, steer and brake from op or manual controls
@@ -529,19 +545,17 @@ if __name__ == "__main__":
   q: Any = Queue()
   args = parse_args()
 
-  try:
-    carla_bridge = CarlaBridge(args)
-  
-    if args.joystick:
-      # start input poll for joystick
-      from tools.sim.lib.manual_ctrl import wheel_poll_thread
-      threading.Thread(target=wheel_poll_thread, args=(q,), daemon=True).start()
-    else:
-      # start input poll for keyboard
-      from tools.sim.lib.keyboard_ctrl import keyboard_poll_thread
-      threading.Thread(target=keyboard_poll_thread, args=(q,), daemon=True).start()
-  
-    p = carla_bridge.bridge_keep_alive(q, retries=-1)
-    p.join()
-  finally:
-    print("exiting")
+  carla_bridge = CarlaBridge(args)
+  p = carla_bridge.run(q)
+
+  if args.joystick:
+    # start input poll for joystick
+    from openpilot.tools.sim.lib.manual_ctrl import wheel_poll_thread
+
+    wheel_poll_thread(q)
+  else:
+    # start input poll for keyboard
+    from openpilot.tools.sim.lib.keyboard_ctrl import keyboard_poll_thread
+
+    keyboard_poll_thread(q)
+  p.join()

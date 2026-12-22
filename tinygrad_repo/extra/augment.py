@@ -1,11 +1,10 @@
 import numpy as np
 from PIL import Image
-from pathlib import Path
+import os
 import sys
-cwd = Path.cwd()
-sys.path.append(cwd.as_posix())
-sys.path.append((cwd / 'test').as_posix())
-from extra.datasets import fetch_mnist
+sys.path.append(os.getcwd())
+sys.path.append(os.path.join(os.getcwd(), 'test'))
+from datasets import fetch_mnist
 from tqdm import trange
 
 def augment_img(X, rotate=10, px=3):

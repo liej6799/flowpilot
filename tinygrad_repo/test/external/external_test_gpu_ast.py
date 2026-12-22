@@ -2,7 +2,7 @@
 import unittest
 import numpy as np
 from tinygrad.ops import LazyOp, ReduceOps, BinaryOps, UnaryOps, MovementOps
-from tinygrad.shape.shapetracker import ShapeTracker, View, ZeroView
+from tinygrad.shape import ShapeTracker, View, ZeroView
 from tinygrad.runtime.ops_gpu import GPUBuffer, CLProgram, CLCodegen
 #from tinygrad.runtime.ops_metal import MetalBuffer as GPUBuffer, MetalProgram as CLProgram, MetalCodegen as CLCodegen
 from tinygrad.helpers import getenv
@@ -13,6 +13,9 @@ OSX = platform.system() == "Darwin"
 
 def compile_and_test_ast(ast, local_size=None):
   k = CLCodegen(ast)
+  if getenv("KOPT", 0):
+    from extra.kernel_search import apply_optimization
+    apply_optimization(k, ast, 10, getenv("KCACHE", 0))
   prg = k.codegen().build(CLProgram)
   if local_size is not None: prg.local_size = local_size
   for i in range(5): prg(prg.lower(k.bufs))

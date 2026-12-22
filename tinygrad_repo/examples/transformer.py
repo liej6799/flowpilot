@@ -2,12 +2,11 @@
 import numpy as np
 import random
 
-from tinygrad.nn.state import get_parameters
-from tinygrad.nn.optim import Adam
+from tinygrad.nn.optim import Adam, get_parameters
 from extra.training import train, evaluate
 from models.transformer import Transformer
 
-# dataset idea from https://github.com/karpathy/minGPT/blob/master/projects/adder/adder.py
+# dataset idea from https://github.com/karpathy/minGPT/blob/master/play_math.ipynb
 def make_dataset():
   ds = []
   for i in range(100):
@@ -15,7 +14,7 @@ def make_dataset():
       s = i+j
       ds.append([i//10, i%10, j//10, j%10, s//100, (s//10)%10, s%10])
   random.shuffle(ds)
-  ds = np.array(ds).astype(np.float32)
+  ds = np.array(ds)
   ds_X = ds[:, 0:6]
   ds_Y = np.copy(ds[:, 1:])
   ds_X_train, ds_X_test = ds_X[0:8000], ds_X[8000:]

@@ -9,12 +9,12 @@ import pycurl
 from hashlib import sha256
 from io import BytesIO
 from tenacity import retry, wait_random_exponential, stop_after_attempt
-from common.file_helpers import mkdirs_exists_ok, atomic_write_in_dir
+from openpilot.common.file_helpers import mkdirs_exists_ok, atomic_write_in_dir
 #  Cache chunk size
 K = 1000
 CHUNK_SIZE = 1000 * K
 
-CACHE_DIR = os.environ.get("FLOWDRIVE_CACHE", "/tmp/flowdrive_download_cache/")
+CACHE_DIR = os.environ.get("COMMA_CACHE", "/tmp/comma_download_cache/")
 
 
 def hash_256(link):

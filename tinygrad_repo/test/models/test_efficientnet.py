@@ -6,11 +6,9 @@ import unittest
 import numpy as np
 from PIL import Image
 
-from tinygrad.helpers import getenv
-from tinygrad.tensor import Tensor
 from models.efficientnet import EfficientNet
 from models.vit import ViT
-from models.resnet import ResNet50
+from tinygrad.tensor import Tensor
 
 def _load_labels():
   labels_filename = pathlib.Path(__file__).parent / 'efficientnet/imagenet1000_clsidx_to_labels.txt'
@@ -56,7 +54,7 @@ car_img = Image.open(pathlib.Path(__file__).parent / 'efficientnet/car.jpg')
 class TestEfficientNet(unittest.TestCase):
   @classmethod
   def setUpClass(cls):
-    cls.model = EfficientNet(number=getenv("NUM"))
+    cls.model = EfficientNet(number=0)
     cls.model.load_from_pretrained()
 
   @classmethod
@@ -68,7 +66,7 @@ class TestEfficientNet(unittest.TestCase):
     self.assertEqual(label, "hen")
 
   def test_chicken_bigbatch(self):
-    label = _infer(self.model, chicken_img, 2)
+    label = _infer(self.model, chicken_img, 4)
     self.assertEqual(label, "hen")
 
   def test_car(self):
@@ -92,24 +90,6 @@ class TestViT(unittest.TestCase):
   def test_car(self):
     label = _infer(self.model, car_img)
     self.assertEqual(label, "racer, race car, racing car")
-
-class TestResNet(unittest.TestCase):
-  @classmethod
-  def setUpClass(cls):
-    cls.model = ResNet50()
-    cls.model.load_from_pretrained()
-
-  @classmethod
-  def tearDownClass(cls):
-    del cls.model
-
-  def test_chicken(self):
-    label = _infer(self.model, chicken_img)
-    self.assertEqual(label, "hen")
-
-  def test_car(self):
-    label = _infer(self.model, car_img)
-    self.assertEqual(label, "sports car, sport car")
 
 if __name__ == '__main__':
   unittest.main()

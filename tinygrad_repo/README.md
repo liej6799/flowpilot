@@ -1,57 +1,91 @@
-<div align="center">
+<p align="center">
+  <img src="https://raw.githubusercontent.com/geohot/tinygrad/master/docs/logo.png">
+</p>
 
-[![logo](https://raw.githubusercontent.com/tinygrad/tinygrad/master/docs/logo.png)](https://tinygrad.org)
+--------------------------------------------------------------------
 
-tinygrad: For something between [PyTorch](https://github.com/pytorch/pytorch) and [karpathy/micrograd](https://github.com/karpathy/micrograd). Maintained by [tiny corp](https://tinygrad.org).
+![Unit Tests](https://github.com/geohot/tinygrad/workflows/Unit%20Tests/badge.svg)
 
-<h3>
+[![tinygrad discord](https://discordapp.com/api/guilds/1068976834382925865/widget.png?style=banner2)](https://discord.gg/ZjZadyC7PK)
 
-[Homepage](https://github.com/tinygrad/tinygrad) | [Documentation](/docs) | [Examples](/examples) | [Showcase](/docs/showcase.md) | [Discord](https://discord.gg/ZjZadyC7PK)
-
-</h3>
-
-[![GitHub Repo stars](https://img.shields.io/github/stars/tinygrad/tinygrad)](https://github.com/tinygrad/tinygrad/stargazers)
-[![Unit Tests](https://github.com/tinygrad/tinygrad/actions/workflows/test.yml/badge.svg)](https://github.com/tinygrad/tinygrad/actions/workflows/test.yml)
-[![Discord](https://img.shields.io/discord/1068976834382925865)](https://discord.gg/ZjZadyC7PK)
-[![Lines of code](https://img.shields.io/tokei/lines/github/tinygrad/tinygrad)](https://github.com/tinygrad/tinygrad)
-
-</div>
-
----
+For something in between a [pytorch](https://github.com/pytorch/pytorch) and a [karpathy/micrograd](https://github.com/karpathy/micrograd)
 
 This may not be the best deep learning framework, but it is a deep learning framework.
 
-Due to its extreme simplicity, it aims to be the easiest framework to add new accelerators to, with support for both inference and training. If XLA is CISC, tinygrad is RISC.
+The sub 1000 line core of it is in `tinygrad/`
 
-tinygrad is still alpha software, but we [raised some money](https://geohot.github.io/blog/jekyll/update/2023/05/24/the-tiny-corp-raised-5M.html) to make it good. Someday, we will tape out chips.
+Due to its extreme simplicity, it aims to be the easiest framework to add new accelerators to, with support for both inference and training. Support the simple basic ops, and you get SOTA [vision](https://arxiv.org/abs/1905.11946) `models/efficientnet.py` and [language](https://arxiv.org/abs/1706.03762) `models/transformer.py` models.
 
-## Features
+We are working on support for the Apple Neural Engine and the Google TPU in the `accel/` folder. Eventually, [we will build custom hardware](https://geohot.github.io/blog/jekyll/update/2021/06/13/a-breakdown-of-ai-chip-companies.html) for tinygrad, and it will be blindingly fast. Now, it is slow.
 
-### LLaMA and Stable Diffusion
+This project is maintained by [tiny corp](https://tinygrad.org/).
 
-tinygrad can run [LLaMA](/docs/showcase.md#llama) and [Stable Diffusion](/docs/showcase.md#stable-diffusion)!
+### Installation
 
-### Laziness
+```bash
+git clone https://github.com/geohot/tinygrad.git
+cd tinygrad
+python3 -m pip install -e .
+```
+
+### Contributing
+
+There's a lot of interest in tinygrad lately. Here's some guidelines for contributing:
+
+* Bugfixes are the best and always welcome! Like [this one](https://github.com/geohot/tinygrad/pull/421/files).
+* If you don't understand the code you are changing, don't change it!
+* All code golf PRs will be closed, but [conceptual cleanups](https://github.com/geohot/tinygrad/pull/372/files) are great.
+* Features are welcome. Though if you are adding a feature, you need to include tests.
+* Improving test coverage is great, with reliable non brittle tests.
+
+### Example
+
+```python
+from tinygrad.tensor import Tensor
+
+x = Tensor.eye(3, requires_grad=True)
+y = Tensor([[2.0,0,-2.0]], requires_grad=True)
+z = y.matmul(x).sum()
+z.backward()
+
+print(x.grad.numpy())  # dz/dx
+print(y.grad.numpy())  # dz/dy
+```
+
+### Same example in torch
+
+```python
+import torch
+
+x = torch.eye(3, requires_grad=True)
+y = torch.tensor([[2.0,0,-2.0]], requires_grad=True)
+z = y.matmul(x).sum()
+z.backward()
+
+print(x.grad)  # dz/dx
+print(y.grad)  # dz/dy
+```
+
+## Is tinygrad fast?
 
 Try a matmul. See how, despite the style, it is fused into one kernel with the power of laziness.
 
-```sh
-DEBUG=3 python3 -c "from tinygrad.tensor import Tensor;
-N = 1024; a, b = Tensor.rand(N, N), Tensor.rand(N, N);
+```python
+DEBUG=3 OPTLOCAL=1 GPU=1 python3 -c "from tinygrad.tensor import Tensor;
+N = 1024; a, b = Tensor.randn(N, N), Tensor.randn(N, N);
 c = (a.reshape(N, 1, N) * b.permute(1,0).reshape(1, N, N)).sum(axis=2);
 print((c.numpy() - (a.numpy() @ b.numpy())).mean())"
 ```
 
-And we can change `DEBUG` to `4` to see the generated code.
+Change to `DEBUG=4` to see the generated code.
 
-### Neural networks
+## Neural networks?
 
-As it turns out, 90% of what you need for neural networks are a decent autograd/tensor library.
-Throw in an optimizer, a data loader, and some compute, and you have all you need.
+It turns out, a decent autograd tensor library is 90% of what you need for neural networks. Add an optimizer (SGD, RMSprop, and Adam implemented) from tinygrad.nn.optim, write some boilerplate minibatching code, and you have all you need.
 
-#### Neural network example (from test/models/test_mnist.py)
+### Neural network example (from test/test_mnist.py)
 
-```py
+```python
 from tinygrad.tensor import Tensor
 import tinygrad.nn.optim as optim
 
@@ -66,7 +100,7 @@ class TinyBobNet:
 model = TinyBobNet()
 optim = optim.SGD([model.l1, model.l2], lr=0.001)
 
-# ... complete data loader here
+# ... and complete like pytorch, with (x,y) data
 
 out = model.forward(x)
 loss = out.mul(y).mean()
@@ -75,88 +109,136 @@ loss.backward()
 optim.step()
 ```
 
-## Accelerators
+## GPU and Accelerator Support
 
-tinygrad already supports numerous accelerators, including:
+tinygrad supports GPUs through PyOpenCL.
 
-- [x] [CPU](tinygrad/runtime/ops_cpu.py)
-- [x] [GPU (OpenCL)](tinygrad/runtime/ops_gpu.py)
-- [x] [C Code (Clang)](tinygrad/runtime/ops_clang.py)
-- [x] [LLVM](tinygrad/runtime/ops_llvm.py)
-- [x] [METAL](tinygrad/runtime/ops_metal.py)
-- [x] [CUDA](tinygrad/runtime/ops_cuda.py)
-- [x] [Triton](extra/accel/triton/ops_triton.py)
-- [x] [PyTorch](tinygrad/runtime/ops_torch.py)
-- [x] [HIP](tinygrad/runtime/ops_hip.py)
-- [x] [WebGPU](tinygrad/runtime/ops_webgpu.py)
-
-And it is easy to add more! Your accelerator of choice only needs to support a total of 26 (optionally 27) low level ops.
-More information can be found in the [documentation for adding new accelerators](/docs/adding_new_accelerators.md).
-
-## Installation
-
-The current recommended way to install tinygrad is from source.
-
-### From source
-
-```sh
-git clone https://github.com/tinygrad/tinygrad.git
-cd tinygrad
-python3 -m pip install -e .
+```python
+from tinygrad.tensor import Tensor
+(Tensor.ones(4,4).gpu() + Tensor.ones(4,4).gpu()).cpu()
 ```
-Don't forget the `.` at the end!
 
-## Documentation
+### ANE Support?! (broken)
 
-Documentation along with a quick start guide can be found in the [docs/](/docs) directory.
+If all you want to do is ReLU, you are in luck! You can do very fast ReLU (at least 30 MEGAReLUs/sec confirmed)
 
-### Quick example comparing to PyTorch
+Requires your Python to be signed with `ane/lib/sign_python.sh` to add the `com.apple.ane.iokit-user-access` entitlement, which also requires `sudo nvram boot-args="amfi_get_out_of_my_way=1 ipc_control_port_options=0"`. Build the library with `ane/lib/build.sh`
 
-```py
+In order to set boot-args and for the AMFI kext to respect that arg, run `csrutil enable --without-kext --without-nvram` in recovery mode.
+
+```python
 from tinygrad.tensor import Tensor
 
-x = Tensor.eye(3, requires_grad=True)
-y = Tensor([[2.0,0,-2.0]], requires_grad=True)
-z = y.matmul(x).sum()
-z.backward()
-
-print(x.grad.numpy())  # dz/dx
-print(y.grad.numpy())  # dz/dy
+a = Tensor([-2,-1,0,1,2]).ane()
+b = a.relu()
+print(b.cpu())
 ```
 
-The same thing but in PyTorch:
-```py
-import torch
+Warning: do not rely on the ANE port. It segfaults sometimes. So if you were doing something important with tinygrad and wanted to use the ANE, you might have a bad time.
 
-x = torch.eye(3, requires_grad=True)
-y = torch.tensor([[2.0,0,-2.0]], requires_grad=True)
-z = y.matmul(x).sum()
-z.backward()
+### hlops (in tensor.py)
 
-print(x.grad.numpy())  # dz/dx
-print(y.grad.numpy())  # dz/dy
+hlops are syntactic sugar around mlops. They support most things torch does.
+
+### mlops
+
+mlops are mid level ops. They understand derivatives. They are very simple.
+
+```
+Log, Exp                                       # unary ops
+Sum, Max                                       # reduce ops (with axis argument)
+Maximum, Add, Sub, Mul, Pow, Div, Equal        # binary ops (no broadcasting, use expand)
+Expand, Reshape, Permute, Pad, Shrink, Flip    # movement ops
 ```
 
-## Contributing
+You no longer need to write mlops for a new accelerator
 
-There has been a lot of interest in tinygrad lately. Here are some basic guidelines for contributing:
+### Adding an accelerator (llops)
 
-- Bug fixes are the best and always welcome! Like [this one](https://github.com/tinygrad/tinygrad/pull/421/files).
-- If you don't understand the code you are changing, don't change it!
-- All code golf PRs will be closed, but [conceptual cleanups](https://github.com/tinygrad/tinygrad/pull/372/files) are great.
-- Features are welcome. Though if you are adding a feature, you need to include tests.
-- Improving test coverage is great, with reliable non-brittle tests.
+The autodiff stuff is all in mlops now so you can focus on the raw operations
 
-Additional guidelines can be found in [CONTRIBUTING.md](/CONTRIBUTING.md).
+```
+Buffer                                                     # class of memory on this device
+unary_op  (NOOP, NEG, NOT, EXP, LOG)                       # A -> A
+reduce_op (SUM, MAX)                                       # A -> B (smaller size, B has 1 in shape)
+binary_op (ADD, SUB, MUL, DIV, POW, CMPEQ, MAX)            # A + A -> A (all the same size)
+movement_op (EXPAND, RESHAPE, PERMUTE, PAD, SHRINK, FLIP)  # A -> B (different size)
+fused_op [[optional]] (MULACC)                             # A * A -> B
+```
+
+## ImageNet inference
+
+Despite being tiny, tinygrad supports the full EfficientNet. Pass in a picture to discover what it is.
+
+```bash
+ipython3 examples/efficientnet.py https://media.istockphoto.com/photos/hen-picture-id831791190
+```
+
+Or, if you have a webcam and cv2 installed
+
+```bash
+ipython3 examples/efficientnet.py webcam
+```
+
+PROTIP: Set "GPU=1" environment variable if you want this to go faster.
+
+PROPROTIP: Set "DEBUG=1" environment variable if you want to see why it's slow.
+
+### tinygrad supports Stable Diffusion!
+
+You might need to download the [weight](https://huggingface.co/CompVis/stable-diffusion-v-1-4-original/resolve/main/sd-v1-4.ckpt) of Stable Diffusion and put it into weights/
+
+Run `GPU=1 python3 examples/stable_diffusion.py`
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/geohot/tinygrad/master/docs/stable_diffusion_by_tinygrad.jpg">
+</p>
+
+<p align="center">
+"a horse sized cat eating a bagel"
+</p>
+
+### tinygrad supports GANs
+
+See `examples/mnist_gan.py`
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/geohot/tinygrad/master/docs/mnist_by_tinygrad.jpg">
+</p>
+
+### tinygrad supports yolo
+
+See `examples/yolov3.py`
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/geohot/tinygrad/master/docs/yolo_by_tinygrad.jpg">
+</p>
+
+## The promise of small
+
+tinygrad will always be below 1000 lines. If it isn't, we will revert commits until tinygrad becomes smaller.
+
+### Drawing Execution Graph
+
+* Nodes are Tensors
+* Black edge is a forward pass
+* Blue edge is a backward pass
+* Red edge is data the backward pass depends on
+* Purple edge is intermediates created in the forward
+
+```bash
+GRAPH=1 python3 test/test_mnist.py TestMNIST.test_sgd_onestep
+# requires dot, outputs /tmp/net.svg
+```
 
 ### Running tests
 
 For more examples on how to run the full test suite please refer to the [CI workflow](.github/workflows/test.yml).
 
-Some examples:
-```sh
+```bash
 python3 -m pip install -e '.[testing]'
 python3 -m pytest
 python3 -m pytest -v -k TestTrain
 python3 ./test/models/test_train.py TestTrain.test_efficientnet
 ```
+

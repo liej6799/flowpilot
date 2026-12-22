@@ -3,12 +3,10 @@ import gc
 import time
 from tqdm import trange
 from models.efficientnet import EfficientNet
-from tinygrad.nn.state import get_parameters
 from tinygrad.nn import optim
 from tinygrad.tensor import Tensor
-from tinygrad.helpers import GlobalCounters
+from tinygrad.ops import GlobalCounters
 from tinygrad.helpers import getenv
-from tinygrad.jit import CacheCollector
 
 def tensors_allocated():
   return sum(isinstance(x, Tensor) for x in gc.get_objects())
@@ -24,7 +22,7 @@ CLCACHE = getenv("CLCACHE", 0)
 if __name__ == "__main__":
   print(f"NUM:{NUM} BS:{BS} CNT:{CNT}")
   model = EfficientNet(NUM, classes=1000, has_se=False, track_running_stats=False)
-  parameters = get_parameters(model)
+  parameters = optim.get_parameters(model)
   for p in parameters: p.realize()
   if ADAM: optimizer = optim.Adam(parameters, lr=0.001)
   else: optimizer = optim.SGD(parameters, lr=0.001)
@@ -42,7 +40,7 @@ if __name__ == "__main__":
       st = time.monotonic()
       out = model.forward(x_train)
       loss = out.log_softmax().mul(y_train).mean()
-      if i == 2 and CLCACHE: CacheCollector.start()
+      if i == 2 and CLCACHE: GlobalCounters.cache = []
       if BACKWARD:
         optimizer.zero_grad()
         loss.backward()
@@ -58,10 +56,11 @@ if __name__ == "__main__":
       et = time.monotonic()
 
     if i == 2 and CLCACHE:
-      cl_cache = CacheCollector.finish()
+      cl_cache = GlobalCounters.cache
+      GlobalCounters.cache = None
 
     mem_used = GlobalCounters.mem_used
-    loss_cpu = loss.detach().numpy()
+    loss_cpu = loss.detach().numpy()[0]
     cl = time.monotonic()
 
     print(f"{(st-cpy)*1000.0:7.2f} ms cpy,  {(cl-st)*1000.0:7.2f} ms run, {(mt-st)*1000.0:7.2f} ms build, {(et-mt)*1000.0:7.2f} ms realize, {(cl-et)*1000.0:7.2f} ms CL, {loss_cpu:7.2f} loss, {tensors_allocated():4d} tensors, {mem_used/1e9:.2f} GB used, {GlobalCounters.global_ops*1e-9/(cl-st):9.2f} GFLOPS")

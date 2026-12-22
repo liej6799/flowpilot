@@ -142,7 +142,6 @@ env = Environment(
     "#third_party/lmdb",
     "#third_party/snpe/include",
     "#third_party",
-    "#selfdrive/modeld",
     "#cereal",
     "#common",
     "#msgq",
@@ -175,7 +174,6 @@ env = Environment(
     "#selfdrive/pandad",
     "#common",
     "#cereal",
-    "#selfdrive/modeld",
     "#rednose/helpers",
     "#flowy/.buildozer/android/platform/build-arm64-v8a/build/libs_collections/openpilot/arm64-v8a/",
     "#flowy/.buildozer/android/platform/build-arm64-v8a/build/other_builds/python3/arm64-v8a__ndk_target_24/python3/android-build",
@@ -288,7 +286,6 @@ SConscript([
 SConscript(['common/kalman/SConscript'])
 SConscript(['common/transformations/SConscript'])
 
-SConscript(['selfdrive/modeld/SConscript'])
 SConscript(['selfdrive/hybrid_modeld/SConscript'])
 SConscript(['wrappers/SConscript'])
 

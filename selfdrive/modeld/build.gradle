@@ -35,14 +35,12 @@ dependencies {
     implementation 'org.slf4j:slf4j-api:1.7.30'
     implementation 'org.slf4j:slf4j-simple:1.7.30'
     implementation "com.badlogicgames.gdx:gdx-freetype:$gdxVersion"
-    implementation "io.kaitai:kaitai-struct-runtime:0.10"
     implementation project(":messaging")
     implementation project(':definitions')
     implementation project(":sensord")
     implementation project(":common")
     testImplementation 'junit:junit:4.11'
     implementation "org.bytedeco:opencv:$opencvVersion"
-    implementation "org.jocl:jocl:$joclVersion"
 }
 
 

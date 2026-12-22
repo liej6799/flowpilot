@@ -19,14 +19,14 @@ import ai.flow.modeld.ModelExecutor;
 
 /**
  * Thin Android bridge that delegates all image warping, OpenCL YUV preparation,
- * MNN OpenCL GPU inference (supercombo.mnn), and modelV2/cameraOdometry publishing to
- * LegacyPilot's C++ hybrid_modeld (libhybrid_modeld.so).
+ * SNPE 2.x Adreno GPU_FLOAT16 inference (supercombo.dlc), and modelV2/cameraOdometry
+ * publishing to LegacyPilot's C++ hybrid_modeld (libhybrid_modeld.so).
  */
 public class NativeModelExecutor extends ModelExecutor {
     private static final String TAG = "NativeModelExecutor";
 
     private static final String[] MODEL_ASSETS = {
-            "hybrid_modeld/models/supercombo.mnn",
+            "hybrid_modeld/models/supercombo.dlc",
             "hybrid_modeld/transforms/transform.cl",
             "hybrid_modeld/transforms/loadyuv.cl",
     };
@@ -110,8 +110,7 @@ public class NativeModelExecutor extends ModelExecutor {
             throw new RuntimeException("Failed to extract LegacyPilot hybrid_modeld assets", e);
         }
 
-        System.loadLibrary("MNN");
-        System.loadLibrary("MNN_CL");
+        System.loadLibrary("SNPE");
         System.loadLibrary("hybrid_modeld");
 
         boolean ok = nativeInit(

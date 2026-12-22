@@ -113,7 +113,7 @@ public class AndroidLauncher extends FragmentActivity implements AndroidFragment
 
 		int pid = Process.myPid();
 
-		// Run LegacyPilot C++ hybrid_modeld (supercombo.mnn via MNN OpenCL GPU)
+		// Run LegacyPilot C++ hybrid_modeld (supercombo.dlc via SNPE 2.x GPU_FLOAT16 + OpenCL)
 		ModelExecutor modelExecutor = new NativeModelExecutor(getApplication());
 		Launcher launcher = new Launcher(sensors, modelExecutor, managers);
 

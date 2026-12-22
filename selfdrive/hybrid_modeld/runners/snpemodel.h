@@ -6,6 +6,7 @@
 #include <DlSystem/ITensorFactory.hpp>
 #include <DlSystem/IUserBuffer.hpp>
 #include <DlSystem/IUserBufferFactory.hpp>
+#include <DlSystem/RuntimeList.hpp>
 #include <SNPE/SNPE.hpp>
 #include <SNPE/SNPEBuilder.hpp>
 #include <SNPE/SNPEFactory.hpp>
@@ -66,7 +67,8 @@ private:
   bool use_extra;
 
   // recurrent and desire
-  std::unique_ptr<zdl::DlSystem::IUserBuffer> addExtra(float *state, int state_size, int idx);
+  std::string findInputName(const char *preferred, int fallback_idx);
+  std::unique_ptr<zdl::DlSystem::IUserBuffer> addExtra(float *state, int state_size, int idx, const char *preferred_name = nullptr);
   float *recurrent;
   size_t recurrent_size;
   std::unique_ptr<zdl::DlSystem::IUserBuffer> recurrentBuffer;

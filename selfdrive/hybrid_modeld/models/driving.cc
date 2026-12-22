@@ -30,8 +30,6 @@ void model_init(ModelState* s, cl_device_id device_id, cl_context context) {
   s->m = std::make_unique<ThneedModel>(modeld_path("models/supercombo.thneed").c_str(),
 #elif USE_ONNX_MODEL
   s->m = std::make_unique<ONNXModel>(modeld_path("models/supercombo.onnx").c_str(),
-#elif USE_MNN_MODEL
-  s->m = std::make_unique<MNNModel>(modeld_path("models/supercombo.mnn").c_str(),
 #else
   s->m = std::make_unique<SNPEModel>(modeld_path("models/supercombo.dlc").c_str(),
 #endif

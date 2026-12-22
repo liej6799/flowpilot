@@ -17,7 +17,7 @@ android {
         }
     }
     aaptOptions {
-        noCompress 'mnn'
+        noCompress 'dlc'
     }
     packagingOptions {
         // Preventing from license violations (more or less):
@@ -160,7 +160,7 @@ task copyAndroidNatives() {
 task prepareHybridModelAssets(type: Copy) {
     into "$buildDir/generated/hybrid_model_assets/hybrid_modeld"
     from('../selfdrive/hybrid_modeld') {
-        include 'models/supercombo.mnn'
+        include 'models/supercombo.dlc'
         include 'transforms/transform.cl'
         include 'transforms/loadyuv.cl'
     }

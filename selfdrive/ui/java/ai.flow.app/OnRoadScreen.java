@@ -10,7 +10,6 @@ import ai.flow.definitions.CarDefinitions.CarControl.HUDControl.AudibleAlert;
 import ai.flow.definitions.Definitions;
 import ai.flow.modeld.CommonModelF3;
 import ai.flow.modeld.ModelExecutor;
-import ai.flow.modeld.ModelExecutorF3;
 import ai.flow.modeld.ParsedOutputs;
 import ai.flow.modeld.Preprocess;
 import ai.flow.modeld.messages.MsgModelDataV2;
@@ -814,7 +813,7 @@ public class OnRoadScreen extends ScreenAdapter {
             appContext.font.draw(batch, "L1: " + Line1 + "\nL2: " + Line2,3,200);
             appContext.font.draw(batch, utils.F2 ? "Medium Model" : "Big Model", Gdx.graphics.getWidth() - 450f, 300f);
             appContext.font.draw(batch, "v" + VERSION + ", E" + CamExposure + ":" + currentExposureIndex, Gdx.graphics.getWidth() - 450f, 225f);
-            appContext.font.draw(batch, tempStr + ", " + ModelExecutorF3.AvgIterationTime + "ms", Gdx.graphics.getWidth() - 450f, 150f);
+            appContext.font.draw(batch, tempStr + ", " + ModelExecutor.AvgIterationTime + "ms", Gdx.graphics.getWidth() - 450f, 150f);
             appContext.font.draw(batch, IPstring, Gdx.graphics.getWidth() - 450f, 75f);
             batch.end();
         }

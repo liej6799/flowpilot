@@ -140,6 +140,7 @@ env = Environment(
     "#third_party/opencl/include",
     "#third_party/linux/include",
     "#third_party/lmdb",
+    "#third_party/snpe/include",
     "#third_party",
     "#selfdrive/modeld",
     "#cereal",
@@ -170,6 +171,7 @@ env = Environment(
     "#third_party/libusb/android/libs/arm64-v8a",
     "#third_party/CL",
     "#third_party/lmdb",
+    "#third_party/snpe/aarch64-android-clang6.0",
     "#selfdrive/pandad",
     "#common",
     "#cereal",
@@ -287,6 +289,7 @@ SConscript(['common/kalman/SConscript'])
 SConscript(['common/transformations/SConscript'])
 
 SConscript(['selfdrive/modeld/SConscript'])
+SConscript(['selfdrive/hybrid_modeld/SConscript'])
 SConscript(['wrappers/SConscript'])
 
 SConscript(['selfdrive/controls/lib/lateral_mpc_lib/SConscript'])

@@ -32,9 +32,15 @@ build_scons() {
   cp third_party/lmdb/liblmdb.so android/libs/arm64-v8a
   cp third_party/json11/libjson11.so android/libs/arm64-v8a
   cp wrappers/libpandaflash.so android/libs/arm64-v8a
-  cp wrappers/libthneedrunner.so android/libs/arm64-v8a
   cp cereal/libmessaging.so android/libs/arm64-v8a
-  cp selfdrive/modeld/libmodelparser.so android/libs/arm64-v8a
+  cp selfdrive/hybrid_modeld/libhybrid_modeld.so android/libs/arm64-v8a
+  cp third_party/snpe/aarch64-android-clang6.0/libSNPE.so \
+     third_party/snpe/aarch64-android-clang6.0/libsymphony-cpu.so \
+     third_party/snpe/aarch64-android-clang6.0/libPlatformValidatorShared.so \
+     third_party/snpe/aarch64-android-clang6.0/libhta.so \
+     third_party/snpe/aarch64-android-clang6.0/libcalculator*.so \
+     third_party/snpe/aarch64-android-clang6.0/libsnpe_*.so \
+     android/libs/arm64-v8a
   cp selfdrive/boardd/libpandad.so android/libs/arm64-v8a
 }
 

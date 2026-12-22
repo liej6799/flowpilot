@@ -52,25 +52,4 @@ public class Launcher {
         initModelD();
         this.managers.get("panda").start();
     }
-
-    public void main(String[] args) {
-        CameraManager eCameraManager = new CameraManager(Camera.CAMERA_TYPE_WIDE, 20, System.getenv("WIDE_ROAD_CAMERA_SOURCE"), Camera.frameSize[0], Camera.frameSize[1]);
-        CameraManager fCameraManager = new CameraManager(Camera.CAMERA_TYPE_ROAD, 20, System.getenv("ROAD_CAMERA_SOURCE"), Camera.frameSize[0], Camera.frameSize[1]);
-        SensorManager sensorManager = new SensorManager();
-        this.sensors = new HashMap<String, SensorInterface>() {{
-            put("wideRoadCamera", eCameraManager);
-            put("roadCamera", fCameraManager);
-            put("motionSensors", sensorManager);
-        }};
-
-        String modelPath = Path.getModelDir();
-
-        ModelRunner model = null;//new TNNModelRunner(modelPath, true);
-
-        ModelExecutor modelExecutor;
-        modelExecutor = new ModelExecutorF3(model);
-
-        this.modeld = modelExecutor;
-        this.startAllD();
-    }
 }

@@ -1,10 +1,8 @@
 package ai.flow.android;
 
 import ai.flow.android.sensor.CameraHandler;
-//import ai.flow.android.vision.ONNXModelRunner;
-//import ai.flow.android.vision.SNPEModelRunner;
 import ai.flow.android.sensor.CameraManager;
-import ai.flow.android.vision.THNEEDModelRunner;
+import ai.flow.android.vision.NativeModelExecutor;
 import ai.flow.app.FlowUI;
 import ai.flow.common.ParamsInterface;
 import ai.flow.common.Path;
@@ -115,43 +113,8 @@ public class AndroidLauncher extends FragmentActivity implements AndroidFragment
 
 		int pid = Process.myPid();
 
-		String modelPath = Path.getModelDir();
-
-		ModelRunner model = null;
-		boolean useGPU = true; // always use gpus on android phones.
-		switch (utils.Runner) {
-//			case SNPE:
-//				model = new SNPEModelRunner(getApplication(), modelPath, useGPU);
-//				break;
-//			case TNN:
-//				model = new TNNModelRunner(modelPath, useGPU);
-//				break;
-//			case ONNX:
-//				model = new ONNXModelRunner(modelPath, useGPU);
-//				break;
-			case THNEED:
-				model = new THNEEDModelRunner(modelPath, getApplication());
-				break;
-			case EXTERNAL_TINYGRAD:
-				// start the special model parser
-				/*Intent intent = new Intent();
-				intent.setClassName(TermuxConstants.TERMUX_PACKAGE_NAME, TermuxConstants.TERMUX_APP.RUN_COMMAND_SERVICE_NAME);
-				intent.setAction(TermuxConstants.TERMUX_APP.RUN_COMMAND_SERVICE.ACTION_RUN_COMMAND);
-				intent.putExtra(TermuxConstants.TERMUX_APP.RUN_COMMAND_SERVICE.EXTRA_COMMAND_PATH, "/data/data/com.termux/files/usr/bin/bash");
-				intent.putExtra(TermuxConstants.TERMUX_APP.RUN_COMMAND_SERVICE.EXTRA_ARGUMENTS, new String[]{"run"});
-				intent.putExtra(TermuxConstants.TERMUX_APP.RUN_COMMAND_SERVICE.EXTRA_WORKDIR, "/data/data/com.termux/files/home/flowpilot_env_root/root/flowpilot/thneedrunner");
-				intent.putExtra(TermuxConstants.TERMUX_APP.RUN_COMMAND_SERVICE.EXTRA_BACKGROUND, true);
-				intent.putExtra(TermuxConstants.TERMUX_APP.RUN_COMMAND_SERVICE.EXTRA_SESSION_ACTION, "0");
-				intent.putExtra(TermuxConstants.TERMUX_APP.RUN_COMMAND_SERVICE.EXTRA_COMMAND_LABEL, "run thneedrunner");
-				startService(intent);*/
-				break;
-		}
-
-		ModelExecutor modelExecutor;
-		if (utils.Runner == utils.USE_MODEL_RUNNER.EXTERNAL_TINYGRAD)
-			modelExecutor = new ModelExecutorExternal();
-		else
-			modelExecutor = new ModelExecutorF3(model);
+		// Run LegacyPilot C++ hybrid_modeld (supercombo.dlc via SNPE + OpenCL)
+		ModelExecutor modelExecutor = new NativeModelExecutor(getApplication());
 		Launcher launcher = new Launcher(sensors, modelExecutor, managers);
 
 

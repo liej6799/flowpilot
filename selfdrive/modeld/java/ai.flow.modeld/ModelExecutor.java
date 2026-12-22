@@ -6,6 +6,7 @@ import org.nd4j.linalg.factory.Nd4j;
 import ai.flow.definitions.Definitions;
 
 public abstract class ModelExecutor {
+    public static volatile long AvgIterationTime = 0;
     public final INDArray rpy_calib = Nd4j.zeros(3);
     public static Definitions.FrameData.Reader frameData;
     public static Definitions.FrameData.Reader frameWideData;

@@ -2,7 +2,10 @@
 import json
 import os
 import random
-import requests
+try:
+  import requests
+except ImportError:
+  requests = None
 import threading
 import time
 import traceback
@@ -10,7 +13,10 @@ from pathlib import Path
 
 from cereal import log
 import cereal.messaging as messaging
-from openpilot.common.api import Api
+try:
+  from openpilot.common.api import Api
+except ImportError:
+  Api = None
 from openpilot.common.params import Params
 from openpilot.selfdrive.hardware import TICI
 from openpilot.selfdrive.loggerd.xattr_cache import getxattr, setxattr

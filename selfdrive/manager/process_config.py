@@ -74,7 +74,7 @@ procs = [
   # PythonProcess("rawgpsd", "system.sensord.rawgps.rawgpsd", enabled=TICI, onroad=False, callback=qcomgps),
   # PythonProcess("navd", "selfdrive.navd.navd"),
   PythonProcess("pandad", "selfdrive.boardd.pandad", always_run, enabled=not ANDROID),
-  PythonProcess("paramsd", "selfdrive.locationd.paramsd", only_onroad),
+  PythonProcess("paramsd", "selfdrive.locationd.paramsd", only_onroad, enabled=not ANDROID),
   NativeProcess("ubloxd", "system/ubloxd", ["./ubloxd"], ublox, enabled=(not ANDROID and not PC)),
   # PythonProcess("pigeond", "system.sensord.pigeond", enabled=TICI, onroad=False, callback=ublox),
   PythonProcess("plannerd", "selfdrive.controls.plannerd", only_onroad),

@@ -25,7 +25,7 @@ def run_cmd(cmd: List[str]) -> str:
 def run_cmd_default(cmd: List[str], default: Optional[str] = None) -> Optional[str]:
   try:
     return run_cmd(cmd)
-  except (subprocess.CalledProcessError, FileNotFoundError):
+  except (subprocess.CalledProcessError, OSError):
     return default
 
 
@@ -55,7 +55,7 @@ def get_origin(default: Optional[str] = "") -> Optional[str]:
     local_branch = run_cmd(["git", "name-rev", "--name-only", "HEAD"])
     tracking_remote = run_cmd(["git", "config", "branch." + local_branch + ".remote"])
     return run_cmd(["git", "config", "remote." + tracking_remote + ".url"])
-  except (subprocess.CalledProcessError, FileNotFoundError):  # Not on a branch or git unavailable
+  except (subprocess.CalledProcessError, OSError):  # Not on a branch or git unavailable
     return run_cmd_default(["git", "config", "--get", "remote.origin.url"], default=default)
 
 
@@ -111,11 +111,11 @@ def is_dirty() -> bool:
       # This is needed otherwise touched files might show up as modified
       try:
         subprocess.check_call(["git", "update-index", "--refresh"])
-      except (subprocess.CalledProcessError, FileNotFoundError):
+      except (subprocess.CalledProcessError, OSError):
         pass
 
       dirty = (subprocess.call(["git", "diff-index", "--quiet", branch, "--"]) != 0)
-  except (subprocess.CalledProcessError, FileNotFoundError):
+  except (subprocess.CalledProcessError, OSError):
     cloudlog.exception("git subprocess failed while checking dirty")
     dirty = True
 

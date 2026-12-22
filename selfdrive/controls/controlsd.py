@@ -10,7 +10,11 @@ from openpilot.common.realtime import config_realtime_process, Priority, Ratekee
 from openpilot.common.profiler import Profiler
 from openpilot.common.params import Params, put_nonblocking, put_bool_nonblocking
 import cereal.messaging as messaging
-from cereal.visionipc import VisionIpcClient, VisionStreamType
+try:
+  from cereal.visionipc import VisionIpcClient, VisionStreamType
+except ImportError:
+  VisionIpcClient = None
+  VisionStreamType = None
 from openpilot.common.conversions import Conversions as CV
 from panda import ALTERNATIVE_EXPERIENCE
 from openpilot.system.swaglog import cloudlog
@@ -451,11 +455,14 @@ class Controls:
       all_valid = CS.canValid and self.sm.all_checks()
       timed_out = self.sm.frame * DT_CTRL > (6. if REPLAY else 3.5)
       if all_valid or timed_out or (SIMULATION and not REPLAY):
-        available_streams = VisionIpcClient.available_streams("camerad", block=False)
-        if VisionStreamType.VISION_STREAM_ROAD not in available_streams:
+        if VisionIpcClient is not None:
+          available_streams = VisionIpcClient.available_streams("camerad", block=False)
+          if VisionStreamType.VISION_STREAM_ROAD not in available_streams:
+            self.sm.ignore_alive.append('roadCameraState')
+          if VisionStreamType.VISION_STREAM_WIDE_ROAD not in available_streams:
+            self.sm.ignore_alive.append('wideRoadCameraState')
+        else:
           self.sm.ignore_alive.append('roadCameraState')
-        if VisionStreamType.VISION_STREAM_WIDE_ROAD not in available_streams:
-          self.sm.ignore_alive.append('wideRoadCameraState')
 
         if not self.read_only:
           self.CI.init(self.CP, self.can_sock, self.pm.sock['sendcan'])

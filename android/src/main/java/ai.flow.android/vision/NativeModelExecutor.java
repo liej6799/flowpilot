@@ -3,6 +3,8 @@ package ai.flow.android.vision;
 import android.app.Application;
 import android.content.res.AssetFileDescriptor;
 import android.content.res.AssetManager;
+import android.system.ErrnoException;
+import android.system.Os;
 import android.util.Log;
 
 import java.io.File;
@@ -17,14 +19,14 @@ import ai.flow.modeld.ModelExecutor;
 
 /**
  * Thin Android bridge that delegates all image warping, OpenCL YUV preparation,
- * SNPE inference (supercombo.dlc), and modelV2/cameraOdometry publishing to
+ * MNN OpenCL GPU inference (supercombo.mnn), and modelV2/cameraOdometry publishing to
  * LegacyPilot's C++ hybrid_modeld (libhybrid_modeld.so).
  */
 public class NativeModelExecutor extends ModelExecutor {
     private static final String TAG = "NativeModelExecutor";
 
     private static final String[] MODEL_ASSETS = {
-            "hybrid_modeld/models/supercombo.dlc",
+            "hybrid_modeld/models/supercombo.mnn",
             "hybrid_modeld/transforms/transform.cl",
             "hybrid_modeld/transforms/loadyuv.cl",
     };
@@ -108,6 +110,8 @@ public class NativeModelExecutor extends ModelExecutor {
             throw new RuntimeException("Failed to extract LegacyPilot hybrid_modeld assets", e);
         }
 
+        System.loadLibrary("MNN");
+        System.loadLibrary("MNN_CL");
         System.loadLibrary("hybrid_modeld");
 
         boolean ok = nativeInit(
@@ -158,6 +162,12 @@ public class NativeModelExecutor extends ModelExecutor {
                 ModelExecutor.AvgIterationTime = timePerIt / iterationNum;
                 timePerIt = 0;
                 iterationNum = 0;
+            }
+            int fid = wideData.getFrameId();
+            if (fid == 0 || fid == 10 || (fid % 50) == 0) {
+                Log.i(TAG, String.format("hybrid_modeld GPU frame=%d exec=%.1fms avg=%dms (%dx%d)",
+                        fid, execMs, ModelExecutor.AvgIterationTime,
+                        wideBuf.getFrameWidth(), wideBuf.getFrameHeight()));
             }
         }
     }

@@ -86,7 +86,8 @@ class UnixDomainSocketHandler(logging.Handler):
     self.zctx = zmq.Context()
     self.sock = self.zctx.socket(zmq.PUSH)
     self.sock.setsockopt(zmq.LINGER, 10)
-    self.sock.connect("ipc:///tmp/logmessage")
+    addr = "tcp://127.0.0.1:7001" if "ANDROID_DATA" in os.environ else "ipc:///tmp/logmessage"
+    self.sock.connect(addr)
     self.pid = os.getpid()
 
   def emit(self, record):

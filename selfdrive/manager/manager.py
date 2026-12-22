@@ -10,7 +10,20 @@ from typing import List, Tuple, Union
 
 if "ANDROID_DATA" in os.environ:
   os.environ.setdefault("BASEDIR", os.getcwd())
+  os.environ["HOME"] = os.getcwd()
   os.environ.setdefault("ZMQ", "1")
+
+  # Python 3.11 stdlib shims so LegacyPilot car/common modules work unmodified on Android
+  import enum as _enum
+  import tomllib as _tomllib
+  import types as _types
+  sys.modules.setdefault("strenum", _enum)
+  sys.modules.setdefault("tomli", _tomllib)
+  if "setproctitle" not in sys.modules:
+    _spt = _types.ModuleType("setproctitle")
+    _spt.setproctitle = lambda name: None
+    _spt.getproctitle = lambda: ""
+    sys.modules["setproctitle"] = _spt
 
 from cereal import log
 import cereal.messaging as messaging
@@ -224,7 +237,10 @@ def main() -> None:
     return
 
   # SystemExit on sigterm
-  signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(1))
+  try:
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(1))
+  except ValueError:
+    pass
 
   try:
     manager_thread()

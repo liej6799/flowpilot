@@ -154,36 +154,43 @@ public class CameraHandler implements SensorInterface {
                     Image image = reader.acquireLatestImage();
                     if (image == null) return;
                     long startTimestamp = System.currentTimeMillis();
-                    fillYUVBuffer(image, yuvBuffer);
+                    try {
+                        fillYUVBuffer(image, yuvBuffer);
 
-                    Image.Plane yPlane = image.getPlanes()[0];
+                        Image.Plane yPlane = image.getPlanes()[0];
+                        int uvPixelStride = image.getPlanes()[1].getPixelStride();
 
-                    msgFrameBuffer.frameBuffer.setYWidth(W);
-                    msgFrameBuffer.frameBuffer.setYHeight(H);
-                    msgFrameBuffer.frameBuffer.setYPixelStride(yPlane.getPixelStride());
-                    msgFrameBuffer.frameBuffer.setUvWidth(W /2);
-                    msgFrameBuffer.frameBuffer.setUvHeight(H /2);
-                    msgFrameBuffer.frameBuffer.setUvPixelStride(image.getPlanes()[1].getPixelStride());
-                    msgFrameBuffer.frameBuffer.setUOffset(W * H);
-                    if (image.getPlanes()[1].getPixelStride() == 2)
-                        msgFrameBuffer.frameBuffer.setVOffset(W * H + 1);
-                    else
-                        msgFrameBuffer.frameBuffer.setVOffset(W * H + W * H /4);
-                    msgFrameBuffer.frameBuffer.setStride(yPlane.getRowStride());
+                        msgFrameBuffer.frameBuffer.setYWidth(W);
+                        msgFrameBuffer.frameBuffer.setYHeight(H);
+                        msgFrameBuffer.frameBuffer.setYPixelStride(1);
+                        msgFrameBuffer.frameBuffer.setUvWidth(W / 2);
+                        msgFrameBuffer.frameBuffer.setUvHeight(H / 2);
+                        msgFrameBuffer.frameBuffer.setUvPixelStride(uvPixelStride);
+                        if (uvPixelStride == 2) {
+                            // Utils.fillYUVBuffer copies planes[2] (NV21: V first, then U)
+                            msgFrameBuffer.frameBuffer.setVOffset(W * H);
+                            msgFrameBuffer.frameBuffer.setUOffset(W * H + 1);
+                        } else {
+                            msgFrameBuffer.frameBuffer.setUOffset(W * H);
+                            msgFrameBuffer.frameBuffer.setVOffset(W * H + W * H / 4);
+                        }
+                        msgFrameBuffer.frameBuffer.setStride(W);
 
-                    msgFrameData.frameData.setFrameId(frameID);
+                        msgFrameData.frameData.setFrameId(frameID);
+                        msgFrameData.frameData.setTimestampEof(image.getTimestamp());
 
-                    ModelExecutor.instance.ExecuteModel(
-                            msgFrameData.frameData.asReader(),
-                            msgFrameBuffer.frameBuffer.asReader(),
-                            startTimestamp);
+                        ModelExecutor.instance.ExecuteModel(
+                                msgFrameData.frameData.asReader(),
+                                msgFrameBuffer.frameBuffer.asReader(),
+                                startTimestamp);
 
-                    ph.publishBuffer("wideRoadCameraState", msgFrameData.serialize(true));
-                    ph.publishBuffer("wideRoadCameraBuffer", msgFrameBuffer.serialize(true));
+                        ph.publishBuffer("wideRoadCameraState", msgFrameData.serialize(true));
+                        ph.publishBuffer("wideRoadCameraBuffer", msgFrameBuffer.serialize(true));
 
-                    frameID += 1;
-                    image.close();
-                    image.close();
+                        frameID += 1;
+                    } finally {
+                        image.close();
+                    }
                 } catch (Throwable t) {
                     t.printStackTrace();
                 }
@@ -193,26 +200,26 @@ public class CameraHandler implements SensorInterface {
         reader.setOnImageAvailableListener(imageAvailableListener, backgroundHandler);
 
         try {
-            previewBuilder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+            try {
+                previewBuilder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW);
+            } catch (Exception e) {
+                Log.w(TAG, "TEMPLATE_PREVIEW failed, falling back to TEMPLATE_RECORD", e);
+                previewBuilder = cameraDevice.createCaptureRequest(CameraDevice.TEMPLATE_RECORD);
+            }
             previewBuilder.addTarget(list.get(0));
 
-            Integer afMode = CONTROL_AF_MODE_AUTO;//afMode(cameraCharacteristics);
-//            previewBuilder.set(CaptureRequest.CONTROL_AF_TRIGGER, CameraMetadata.CONTROL_AF_TRIGGER_CANCEL);
+            Integer afMode = CONTROL_AF_MODE_CONTINUOUS_VIDEO;
             previewBuilder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL);
-//            previewBuilder.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO);
-            previewBuilder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, new Range<>(20, 20));
-            previewBuilder.set(CaptureRequest.CONTROL_AE_REGIONS, new MeteringRectangle[]{
-                new MeteringRectangle((int)Math.floor(W*0.4f), (int)Math.floor(H*0.5f),
-                                      (int)Math.floor(W*0.2f), (int)Math.floor(H*0.2f), 1000)});
+
+            Range<Integer> bestFps = selectBestFpsRange(cameraCharacteristics, 20);
+            if (bestFps != null) {
+                Log.i(TAG, "Selected camera FPS range: " + bestFps);
+                previewBuilder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestFps);
+            }
 
             if (afMode != null) {
                 previewBuilder.set(CaptureRequest.CONTROL_AF_MODE, afMode);
                 Log.i(TAG, "Setting af mode to: " + afMode);
-                if (afMode == CONTROL_AF_MODE_AUTO) {
-                    previewBuilder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START);
-                } else {
-                    previewBuilder.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL);
-                }
             }
         } catch (Exception e) {
             e.printStackTrace();
@@ -247,6 +254,35 @@ public class CameraHandler implements SensorInterface {
         } catch (Throwable t) {
             t.printStackTrace();
         }
+    }
+
+    private Range<Integer> selectBestFpsRange(CameraCharacteristics characteristics, int targetFps) {
+        Range<Integer>[] ranges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES);
+        if (ranges == null || ranges.length == 0) {
+            return new Range<>(targetFps, targetFps);
+        }
+        Range<Integer> best = null;
+        int bestScore = Integer.MAX_VALUE;
+        for (Range<Integer> r : ranges) {
+            int lower = r.getLower();
+            int upper = r.getUpper();
+            if (lower == targetFps && upper == targetFps) {
+                return r;
+            }
+            if (upper < targetFps) {
+                continue;
+            }
+            // Prefer fixed FPS ranges close to targetFps, else variable ranges containing targetFps
+            int span = upper - lower;
+            int upperDist = Math.abs(upper - targetFps);
+            int containsPenalty = (lower <= targetFps && targetFps <= upper) ? 0 : 50;
+            int score = upperDist * 10 + span + containsPenalty;
+            if (score < bestScore) {
+                bestScore = score;
+                best = r;
+            }
+        }
+        return best != null ? best : ranges[0];
     }
 
     private void startPreview() {

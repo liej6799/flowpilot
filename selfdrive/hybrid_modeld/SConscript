@@ -3,20 +3,20 @@ import os
 Import('env', 'arch', 'cereal', 'messaging', 'common', 'gpucommon', 'transformations')
 lenv = env.Clone()
 
-if os.path.exists(Dir('#third_party/snpe/aarch64-android-clang6.0').abspath) and 'android' in str(lenv['CC']):
+if os.path.exists(Dir('#third_party/mnn/arm64-v8a').abspath) and 'android' in str(lenv['CC']):
   android_src = [
     "models/commonmodel.cc",
     "models/driving.cc",
-    "runners/snpemodel.cc",
+    "runners/mnnmodel.cc",
     "transforms/loadyuv.cc",
     "transforms/transform.cc",
     "modeld_android.cc",
   ]
   android_libs = [
     cereal, 'messaging', common, gpucommon, transformations,
-    'OpenCL', 'SNPE', 'capnp', 'zmq', 'kj', 'log',
+    'OpenCL', 'MNN', 'capnp', 'zmq', 'kj', 'log', 'dl',
   ]
-  lenv['CCFLAGS'] = [f for f in lenv['CCFLAGS'] if f != '-Werror'] + ['-DCL_TARGET_OPENCL_VERSION=200']
+  lenv['CCFLAGS'] = [f for f in lenv['CCFLAGS'] if f != '-Werror'] + ['-DCL_TARGET_OPENCL_VERSION=200', '-DUSE_MNN_MODEL']
   lib = lenv.SharedLibrary('hybrid_modeld', android_src, LIBS=android_libs)
   lenv.Depends(lib, messaging)
   Return()

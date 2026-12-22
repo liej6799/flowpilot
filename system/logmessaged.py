@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import os
 import zmq
 from typing import NoReturn
 
@@ -14,7 +15,8 @@ def main() -> NoReturn:
 
   ctx = zmq.Context.instance()
   sock = ctx.socket(zmq.PULL)
-  sock.bind("ipc:///tmp/logmessage")
+  addr = "tcp://127.0.0.1:7001" if "ANDROID_DATA" in os.environ else "ipc:///tmp/logmessage"
+  sock.bind(addr)
 
   # and we publish them
   log_message_sock = messaging.pub_sock('logMessage')

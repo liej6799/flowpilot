@@ -3,7 +3,7 @@
 
 #include "third_party/json11/json11.hpp"
 #include "common/util.h"
-#include "flowpilot_compat/clutil.h"
+#include "common/clutil.h"
 #include "common/swaglog.h"
 #include "selfdrive/modeld/thneed/thneed.h"
 using namespace json11;

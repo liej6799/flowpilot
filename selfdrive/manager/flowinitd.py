@@ -7,11 +7,17 @@ import subprocess
 import os
 
 import psutil
-from flowpilot_compat.params import Params, ParamKeyType
-from flowpilot_compat.basedir import BASEDIR
-from common import system
-from flowpilot_compat.path import external_android_storage
+from openpilot.common.params import Params, ParamKeyType
+from openpilot.common.basedir import BASEDIR
 import cereal.messaging as messaging
+
+
+def is_android() -> bool:
+  return "ANDROID_DATA" in os.environ
+
+
+def external_android_storage() -> str:
+  return "/sdcard"
 
 from selfdrive.manager.daemon import Daemon, DaemonSig
 from selfdrive.manager.filelock import FileLock
@@ -97,7 +103,7 @@ def main():
             params.remove("DisableRadar")
         
         # android specififc
-        if system.is_android():
+        if is_android():
             if os.environ.get("USE_SNPE", None) == "1":
                 params.put_bool("UseSNPE", True)
             else:

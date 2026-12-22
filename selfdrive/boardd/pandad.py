@@ -8,12 +8,24 @@ from typing import List, NoReturn
 from functools import cmp_to_key
 
 from panda import Panda, PandaDFU, FW_PATH
-from flowpilot_compat.basedir import BASEDIR
-from flowpilot_compat.params import Params
-from system.hardware import HARDWARE
-from system.swaglog import cloudlog
+from openpilot.common.basedir import BASEDIR
+from openpilot.common.params import Params
+from openpilot.system.hardware import HARDWARE
+from openpilot.system.swaglog import cloudlog
 
-from flowpilot_compat.system import is_android, is_android_rooted
+
+def is_android() -> bool:
+  return "ANDROID_DATA" in os.environ
+
+
+def is_android_rooted() -> bool:
+  if not is_android():
+    return False
+  try:
+    os.listdir("/sys")
+    return True
+  except PermissionError:
+    return False
 
 
 def get_expected_signature(panda: Panda) -> bytes:

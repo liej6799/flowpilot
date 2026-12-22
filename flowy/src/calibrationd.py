@@ -1,7 +1,7 @@
 import runpy
 
 import time
-from flowpilot_compat.params import Params
+from openpilot.common.params import Params
 params = Params()
 
 from selfdrive.locationd.calibrationd import main

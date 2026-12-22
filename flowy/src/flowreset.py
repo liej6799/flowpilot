@@ -1,4 +1,4 @@
-from flowpilot_compat.params import Params, ParamKeyType
+from openpilot.common.params import Params, ParamKeyType
 
 params = Params()
 

@@ -11,7 +11,7 @@ system.version.get_short_branch = lambda *args, **kwargs: "Release"
 openpilot.system.version.get_short_branch = lambda *args, **kwargs: "Release"
 
 import time
-from flowpilot_compat.params import Params
+from openpilot.common.params import Params
 params = Params()
 
 from selfdrive.controls.controlsd import main

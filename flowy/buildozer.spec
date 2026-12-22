@@ -16,7 +16,7 @@ source.dir = src
 source.include_exts = py,png,jpg,kv,atlas,json,capnp,so,dbc,toml,npy,yaml,signed,h
 
 # (list) List of inclusions using pattern matching
-source.include_patterns = flowpilot_compat/version.h
+source.include_patterns = common/version.h
 
 # (list) Source files to exclude (let empty to not exclude anything)
 #source.exclude_exts = spec

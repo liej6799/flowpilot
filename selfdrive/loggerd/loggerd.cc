@@ -55,7 +55,7 @@ void loggerd_thread() {
   // init logger
   logger_init(&s.logger, true);
   logger_rotate(&s);
-  flowpilot::Params().put("CurrentRoute", s.logger.route_name);
+  Params().put("CurrentRoute", s.logger.route_name);
 
   uint64_t msg_count = 0, bytes_count = 0;
   double start_ts = millis_since_boot();

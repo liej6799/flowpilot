@@ -9,7 +9,7 @@
 #include <map>
 #include <string>
 
-#include "flowpilot_compat/clutil.h"
+#include "common/clutil.h"
 #include "common/timing.h"
 
 Thneed *g_thneed = NULL;

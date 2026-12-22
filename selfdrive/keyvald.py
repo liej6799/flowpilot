@@ -1,7 +1,7 @@
 import zmq  
 import threading
 from cereal.messaging.utils import get_zmq_socket_path
-from flowpilot_compat.params import Params
+from openpilot.common.params import Params
 
 
 ctx = zmq.Context()

@@ -14,10 +14,10 @@ import cereal.messaging as messaging
 from common.transformations.camera import eon_f_frame_size, tici_f_frame_size
 from common.transformations.camera import eon_fcam_intrinsics, tici_fcam_intrinsics, tici_ecam_intrinsics
 from cereal import log
-from flowpilot_compat.basedir import BASEDIR
-from common.numpy_fast import clip
-from flowpilot_compat.params import Params
-from flowpilot_compat.realtime import DT_DMON, Ratekeeper
+from openpilot.common.basedir import BASEDIR
+from openpilot.common.numpy_fast import clip
+from openpilot.common.params import Params
+from openpilot.common.realtime import DT_DMON, Ratekeeper
 from selfdrive.car.honda.values import CruiseButtons
 from tools.sim.lib.can import can_function
 

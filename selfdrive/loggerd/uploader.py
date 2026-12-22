@@ -12,9 +12,9 @@ import logging
 
 from cereal import log
 import cereal.messaging as messaging
-from flowpilot_compat.api import Api
-from flowpilot_compat.params import Params
-from flowpilot_compat.realtime import set_core_affinity
+from openpilot.common.api import Api
+from openpilot.common.params import Params
+from openpilot.common.realtime import set_core_affinity
 from selfdrive.loggerd.xattr_cache import getxattr, setxattr
 from selfdrive.loggerd.config import ROOT
 from selfdrive.loggerd.video_process import segment_sync_videos, clear_video_locks

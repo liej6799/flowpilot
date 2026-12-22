@@ -2,7 +2,7 @@ import os
 import time
 import zmq
 import cereal.messaging as messaging
-from flowpilot_compat.params import Params
+from openpilot.common.params import Params
 
 # 设置环境变量
 os.environ['ZMQ'] = '1'

@@ -203,10 +203,10 @@ Export('envCython')
 QCOM_REPLAY = False
 Export('env', 'arch', 'QCOM_REPLAY', 'SHARED')
 
-SConscript(['flowpilot_compat/SConscript'])
+SConscript(['common/SConscript'])
 Import('_common', '_gpucommon')
 
-common = [_common, 'json11', 'lmdb']
+common = [_common, 'json11']
 gpucommon = _gpucommon
 
 Export('common', 'gpucommon')

@@ -12,8 +12,8 @@ from pathlib import Path
 import cereal.messaging as messaging
 from cereal import log
 from cereal.services import service_list
-from flowpilot_compat.basedir import BASEDIR
-from flowpilot_compat.params import Params
+from openpilot.common.basedir import BASEDIR
+from openpilot.common.params import Params
 from common.timeout import Timeout
 from selfdrive.loggerd.config import ROOT
 from selfdrive.manager.process_config import managed_processes

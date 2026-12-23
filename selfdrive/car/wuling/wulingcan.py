@@ -45,12 +45,13 @@ def create_gas_command(packer, idx, acc_req, apply_start, throttle):
   return packer.make_can_msg("AccStatus", 0, values)
 
 
-def create_brake_command(packer, apply_brake, idx, brake_value):
+def create_brake_command(packer, acc_req, apply_stop, idx, brake_value):
+  brake_active = acc_req and (apply_stop or brake_value < 200)
   values = {
-    "BRAKE_CMD": 15 if apply_brake < 200 else 0,
-    "BRAKE_CMD_2": 16 if apply_brake < 200 else 0,
+    "BRAKE_CMD": 15 if brake_active else 0,
+    "BRAKE_CMD_2": 16 if brake_active else 0,
     "COUNTER": idx,
-    "BRAKE_VAL": brake_value,
+    "BRAKE_VAL": brake_value if brake_active else 255,
   }
 
   values["COUNTER"] = (values["COUNTER"] + 1) % 0x11

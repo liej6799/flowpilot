@@ -190,6 +190,9 @@ class Controls:
     self.current_alert_types = [ET.PERMANENT]
     self.logged_comm_issue = None
     self.not_running_prev = None
+    self._not_running = set()
+    self._panda_safety_mismatch = False
+    self._panda_relay_malfunction = False
     self.last_actuators = car.CarControl.Actuators.new_message()
     self.steer_limited = False
     self.desired_curvature = 0.0
@@ -334,27 +337,37 @@ class Controls:
                                                     LaneChangeState.laneChangeFinishing):
       self.events.add(EventName.laneChange)
 
-    for i, pandaState in enumerate(self.sm['pandaStates']):
-      # All pandas must match the list of safetyConfigs, and if outside this list, must be silent or noOutput
-      if i < len(self.CP.safetyConfigs):
-        safety_mismatch = pandaState.safetyModel != self.CP.safetyConfigs[i].safetyModel or \
-                          pandaState.safetyParam != self.CP.safetyConfigs[i].safetyParam or \
-                          pandaState.alternativeExperience != self.CP.alternativeExperience
-      else:
-        safety_mismatch = pandaState.safetyModel not in IGNORED_SAFETY_MODES
+    if self.sm.updated['pandaStates']:
+      self._panda_safety_mismatch = False
+      self._panda_relay_malfunction = False
+      for i, pandaState in enumerate(self.sm['pandaStates']):
+        # All pandas must match the list of safetyConfigs, and if outside this list, must be silent or noOutput
+        if i < len(self.CP.safetyConfigs):
+          safety_mismatch = pandaState.safetyModel != self.CP.safetyConfigs[i].safetyModel or \
+                            pandaState.safetyParam != self.CP.safetyConfigs[i].safetyParam or \
+                            pandaState.alternativeExperience != self.CP.alternativeExperience
+        else:
+          safety_mismatch = pandaState.safetyModel not in IGNORED_SAFETY_MODES
 
-      if safety_mismatch or pandaState.safetyRxChecksInvalid or self.mismatch_counter >= 200:
-        self.events.add(EventName.controlsMismatch)
+        if safety_mismatch or pandaState.safetyRxChecksInvalid:
+          self._panda_safety_mismatch = True
 
-      if log.PandaState.FaultType.relayMalfunction in pandaState.faults:
-        self.events.add(EventName.relayMalfunction)
+        if log.PandaState.FaultType.relayMalfunction in pandaState.faults:
+          self._panda_relay_malfunction = True
+
+    if self._panda_safety_mismatch or self.mismatch_counter >= 200:
+      self.events.add(EventName.controlsMismatch)
+    if self._panda_relay_malfunction:
+      self.events.add(EventName.relayMalfunction)
 
     # Handle HW and system malfunctions
     # Order is very intentional here. Be careful when modifying this.
     # All events here should at least have NO_ENTRY and SOFT_DISABLE.
     num_events = len(self.events)
 
-    not_running = {p.name for p in self.sm['managerState'].processes if not p.running and p.shouldBeRunning}
+    if self.sm.updated['managerState']:
+      self._not_running = {p.name for p in self.sm['managerState'].processes if not p.running and p.shouldBeRunning}
+    not_running = self._not_running
     if self.sm.rcv_frame['managerState'] and (not_running - IGNORE_PROCESSES):
       self.events.add(EventName.processNotRunning)
       if not_running != self.not_running_prev:
@@ -699,7 +712,7 @@ class Controls:
     # Ensure no NaNs/Infs
     for p in ACTUATOR_FIELDS:
       attr = getattr(actuators, p)
-      if not isinstance(attr, SupportsFloat):
+      if not isinstance(attr, (int, float)):
         continue
 
       if not math.isfinite(attr):
@@ -879,11 +892,12 @@ class Controls:
     start_time = time.monotonic()
     self.prof.checkpoint("Ratekeeper", ignore=True)
 
-    self.is_metric = self.params.get_bool("IsMetric")
-    self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
-    # rick - we should disable experimental mode on radarless car w/ 0.8.13 model
-    if self.CP.radarUnavailable and self.dp_0813:
-      self.experimental_mode = False
+    if self.sm.frame % 50 == 0:
+      self.is_metric = self.params.get_bool("IsMetric")
+      self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
+      # rick - we should disable experimental mode on radarless car w/ 0.8.13 model
+      if self.CP.radarUnavailable and self.dp_0813:
+        self.experimental_mode = False
 
     # Sample data from sockets and get a carState
     CS = self.data_sample()

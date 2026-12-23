@@ -23,6 +23,7 @@ assert wait_for_one_event
 
 NO_TRAVERSAL_LIMIT = 2**64-1
 AVG_FREQ_HISTORY = 100
+ANDROID_FREQ_FACTOR = 0.70 if "ANDROID_DATA" in os.environ else 0.90
 
 context = Context()
 
@@ -238,14 +239,16 @@ class SubMaster:
           self.alive[s] = (cur_time - self.rcv_time[s]) < (10. / self.freq[s])
 
           # TODO: check if update frequency is high enough to not drop messages
-          # freq_ok if average frequency is higher than 90% of expected frequency
+          # freq_ok if average frequency is higher than expected threshold (90% stock, 70% Android)
           if self._check_avg_freq(s):
-            if len(self.recv_dts[s]) > 0:
-              avg_dt = sum(self.recv_dts[s]) / len(self.recv_dts[s])
-              expected_dt = 1 / (self.freq[s] * 0.90)
-              self.freq_ok[s] = (avg_dt < expected_dt)
-            else:
-              self.freq_ok[s] = False
+            if self.updated[s]:
+              dts = self.recv_dts[s]
+              if len(dts) > 0:
+                avg_dt = sum(dts) / len(dts)
+                expected_dt = 1 / (self.freq[s] * ANDROID_FREQ_FACTOR)
+                self.freq_ok[s] = (avg_dt < expected_dt)
+              else:
+                self.freq_ok[s] = False
           else:
             self.freq_ok[s] = True
         else:

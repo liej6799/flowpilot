@@ -132,8 +132,6 @@ public class NativeModelExecutor extends ModelExecutor {
         frameWideData = frameData = wideData;
         msgFrameWideBuffer = msgFrameBuffer = wideBuf;
 
-        if (stopped || !initialized) return;
-
         ByteBuffer src = wideBuf.getImage().asByteBuffer();
         int cap = src.remaining();
         if (directYuv == null || directYuv.capacity() < cap) {
@@ -142,6 +140,20 @@ public class NativeModelExecutor extends ModelExecutor {
         directYuv.clear();
         directYuv.put(src.duplicate());
         directYuv.flip();
+
+        // Always feed live camera frames into LegacyPilot Qt UI CameraWidget (VisionIPC shim)
+        NativeCameraBridge.pushFrame(
+                directYuv,
+                wideBuf.getFrameWidth(),
+                wideBuf.getFrameHeight(),
+                wideBuf.getStride(),
+                wideBuf.getUvPixelStride(),
+                wideBuf.getUOffset(),
+                wideBuf.getVOffset(),
+                wideData.getFrameId(),
+                wideData.getTimestampEof());
+
+        if (stopped || !initialized) return;
 
         float execMs = nativeEvalFrame(
                 directYuv,

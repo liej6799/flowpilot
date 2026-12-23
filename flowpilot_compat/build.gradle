@@ -38,7 +38,5 @@ dependencies {
     implementation "org.bytedeco:openblas:$rootProject.openblas_version-$rootProject.javacpp_version"
     implementation "org.bytedeco:openblas:$rootProject.openblas_version-$rootProject.javacpp_version:$rootProject.javacpp_platform_suffix"
     implementation "com.squareup.okhttp3:okhttp:4.10.0"
-    implementation "com.badlogicgames.gdx:gdx-freetype:$gdxVersion"
     implementation "org.bytedeco:opencv:$opencvVersion"
-    implementation "org.jocl:jocl:$joclVersion"
 }

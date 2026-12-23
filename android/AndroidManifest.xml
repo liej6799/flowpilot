@@ -2,13 +2,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
           xmlns:tools="http://schemas.android.com/tools">
 
+    <supports-screens android:largeScreens="true" android:normalScreens="true" android:anyDensity="true" android:smallScreens="true"/>
+
     <application
+        android:name="org.qtproject.qt5.android.bindings.QtApplication"
         android:allowBackup="true"
+        android:hardwareAccelerated="true"
         android:icon="@drawable/ic_launcher"
-        android:isGame="true"
         android:label="@string/app_name"
         android:requestLegacyExternalStorage="true"
-        android:theme="@style/GdxTheme"
+        android:theme="@style/FlowTheme"
         android:extractNativeLibs="true">
         <uses-native-library
             android:name="libOpenCL.so"
@@ -17,9 +20,9 @@
         <activity
                 android:name="ai.flow.android.LoadingActivity"
                 android:theme="@style/Theme.AppCompat.Light"
-                android:screenOrientation="landscape"
+                android:screenOrientation="sensorLandscape"
                 android:exported="true"
-                android:noHistory = "true">
+                android:noHistory="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER"/>
@@ -27,15 +30,34 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
         <activity
                 android:name="ai.flow.android.AndroidLauncher"
-                android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|screenLayout"
+                android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
                 android:exported="true"
                 android:keepScreenOn="true"
                 android:label="@string/app_name"
-                android:screenOrientation="landscape"
+                android:screenOrientation="sensorLandscape"
                 android:launchMode="singleTop">
+            <meta-data android:name="android.app.lib_name" android:value="flowpilot_ui"/>
+            <meta-data android:name="android.app.qt_sources_resource_id" android:resource="@array/qt_sources"/>
+            <meta-data android:name="android.app.repository" android:value="default"/>
+            <meta-data android:name="android.app.qt_libs_resource_id" android:resource="@array/qt_libs"/>
+            <meta-data android:name="android.app.bundled_libs_resource_id" android:resource="@array/bundled_libs"/>
+            <meta-data android:name="android.app.bundle_local_qt_libs" android:value="1"/>
+            <meta-data android:name="android.app.use_local_qt_libs" android:value="1"/>
+            <meta-data android:name="android.app.libs_prefix" android:value="/data/local/tmp/qt/"/>
+            <meta-data android:name="android.app.load_local_libs_resource_id" android:resource="@array/load_local_libs"/>
+            <meta-data android:name="android.app.static_init_classes" android:value="org.qtproject.qt5.android.extras.QtNative"/>
+            <meta-data android:name="android.app.ministro_not_found_msg" android:value="@string/ministro_not_found_msg"/>
+            <meta-data android:name="android.app.ministro_needed_msg" android:value="@string/ministro_needed_msg"/>
+            <meta-data android:name="android.app.fatal_error_msg" android:value="@string/fatal_error_msg"/>
+            <meta-data android:name="android.app.unsupported_android_version" android:value="@string/unsupported_android_version"/>
+            <meta-data android:name="android.app.background_running" android:value="false"/>
+            <meta-data android:name="android.app.auto_screen_scale_factor" android:value="false"/>
+            <meta-data android:name="android.app.extract_android_style" android:value="minimal"/>
         </activity>
+
         <service
             android:name="ai.flow.flowy.ServicePandad"
             android:process=":ServicePandad"
@@ -44,6 +66,7 @@
 
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>

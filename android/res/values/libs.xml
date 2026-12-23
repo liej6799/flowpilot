@@ -1,0 +1,34 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <array name="qt_sources">
+        <item>https://download.qt.io/ministro/android/qt5/qt-5.14</item>
+    </array>
+
+    <array name="bundled_libs">
+        <item>arm64-v8a;lmdb</item>
+        <item>arm64-v8a;json11</item>
+        <item>arm64-v8a;zmq</item>
+        <item>arm64-v8a;kj-1.0.1</item>
+        <item>arm64-v8a;capnp-1.0.1</item>
+        <item>arm64-v8a;crypto1.1</item>
+        <item>arm64-v8a;ssl1.1</item>
+        <item>arm64-v8a;messaging</item>
+    </array>
+
+    <array name="qt_libs">
+        <item>arm64-v8a;c++_shared</item>
+        <item>arm64-v8a;Qt5Core_arm64-v8a</item>
+        <item>arm64-v8a;Qt5Gui_arm64-v8a</item>
+        <item>arm64-v8a;Qt5Network_arm64-v8a</item>
+        <item>arm64-v8a;Qt5Widgets_arm64-v8a</item>
+        <item>arm64-v8a;Qt5OpenGL_arm64-v8a</item>
+        <item>arm64-v8a;Qt5Concurrent_arm64-v8a</item>
+        <item>arm64-v8a;Qt5Svg_arm64-v8a</item>
+        <item>arm64-v8a;Qt5Xml_arm64-v8a</item>
+        <item>arm64-v8a;Qt5AndroidExtras_arm64-v8a</item>
+    </array>
+
+    <array name="load_local_libs">
+        <item>arm64-v8a;libplugins_platforms_qtforandroid_arm64-v8a.so:libplugins_bearer_qandroidbearer_arm64-v8a.so:libplugins_imageformats_qsvg_arm64-v8a.so:libplugins_imageformats_qjpeg_arm64-v8a.so:libplugins_imageformats_qgif_arm64-v8a.so:libplugins_imageformats_qwebp_arm64-v8a.so:libplugins_iconengines_qsvgicon_arm64-v8a.so:libplugins_styles_qandroidstyle_arm64-v8a.so</item>
+    </array>
+</resources>

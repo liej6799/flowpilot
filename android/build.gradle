@@ -1,18 +1,25 @@
 apply plugin: 'com.android.application'
 
+def qtAndroidRoot = System.getenv("QT_ANDROID_ROOT") ?: "/opt/qt/5.15.2/android"
+
 android {
     namespace 'ai.flow'
     compileSdkVersion 34
     ndkVersion "21.1.6352462"
+    buildFeatures {
+        aidl true
+    }
     sourceSets {
         main {
             manifest.srcFile 'AndroidManifest.xml'
-            assets.srcDirs = ['../selfdrive/assets', "$buildDir/generated/hybrid_model_assets"]
+            assets.srcDirs = [
+                "$buildDir/generated/hybrid_model_assets",
+                "$buildDir/generated/qt_ui_assets"
+            ]
             java.srcDirs = ['src/main/java']
+            aidl.srcDirs = ['src/main/aidl']
             res.srcDirs = ['res']
-            //.srcDirs = ['../selfdrive/assets']
             jniLibs.srcDirs = ['libs']
-            // exclude onnx models from apk.
             sourceSets.main.res.filter.exclude '**/supercombo.onnx'
         }
     }
@@ -20,7 +27,6 @@ android {
         noCompress 'dlc'
     }
     packagingOptions {
-        // Preventing from license violations (more or less):
         pickFirst 'META-INF/LICENSE.txt'
         pickFirst 'META-INF/LICENSE'
         exclude 'META-INF/native-image/**'
@@ -28,7 +34,6 @@ android {
         pickFirst '**/nd4j-native.properties'
         pickFirst '**/libc++_shared.so'
         pickFirst 'services.yaml'
-        // Excluding unnecessary meta-data:
         exclude 'META-INF/DEPENDENCIES.txt'
         exclude 'META-INF/DEPENDENCIES'
         exclude 'META-INF/dependencies.txt'
@@ -46,7 +51,6 @@ android {
         // set app version
         versionName = project(':common').file('version.h').text.split("\"")[1].trim()
     }
-
 
     compileOptions {
         sourceCompatibility "8.0"
@@ -71,25 +75,22 @@ repositories {
     }
 }
 
-configurations { natives }
-
 dependencies {
-//    implementation "io.github.crow-misia.libyuv:libyuv-android:0.28.0"
-//    implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.0"))
     implementation project(path: ':definitions')
     implementation project(path: ':messaging')
     implementation project(":hardware")
-//    implementation 'com.google.android.material:material:1.4.0'
-//    implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:1.1.5'
     implementation project(path: ':launcher')
-    implementation "com.badlogicgames.gdx:gdx-backend-android:$gdxVersion"
     implementation "androidx.lifecycle:lifecycle-extensions:2.2.0"
-    implementation project(":messaging")
     implementation project(":common")
     implementation project(":sensord")
-    implementation project(':ui')
     implementation project(':modeld')
+    implementation files(
+        'libs/QtAndroid.jar',
+        'libs/QtAndroidBearer.jar',
+        'libs/QtAndroidExtras.jar',
+        'libs/QtAndroidNetwork.jar'
+    )
     def camerax_version = "1.4.0-rc04"
     implementation "androidx.camera:camera-camera2:$camerax_version"
     implementation "androidx.camera:camera-lifecycle:$camerax_version"
@@ -100,29 +101,20 @@ dependencies {
     annotationProcessor 'com.github.bumptech.glide:compiler:4.12.0'
     implementation "org.bytedeco:opencv:$opencvVersion"
 
-    implementation("org.nd4j:nd4j-native-platform:$rootProject.nd4j_version")
-            {
-                exclude((HashMap) [group: 'org.bytedeco', module: 'openblas-platform'])
-                exclude((HashMap) [group: 'org.bytedeco', module: 'mkl-platform'])
-                exclude((HashMap) [group: 'org.nd4j', module: 'nd4j-native'])
-                exclude((HashMap) [group: 'org.nd4j', module: 'guava:1.0.0-M1.1'])
-            }
+    implementation("org.nd4j:nd4j-native-platform:$rootProject.nd4j_version") {
+        exclude((HashMap) [group: 'org.bytedeco', module: 'openblas-platform'])
+        exclude((HashMap) [group: 'org.bytedeco', module: 'mkl-platform'])
+        exclude((HashMap) [group: 'org.nd4j', module: 'nd4j-native'])
+        exclude((HashMap) [group: 'org.nd4j', module: 'guava:1.0.0-M1.1'])
+    }
     implementation "org.bytedeco:javacpp:$rootProject.javacpp_version"
     implementation "org.bytedeco:javacpp:$rootProject.javacpp_version:android-arm64"
     implementation "org.nd4j:nd4j-native:$rootProject.nd4j_version"
     implementation "org.nd4j:nd4j-native:$rootProject.nd4j_version:android-arm64"
     implementation "org.bytedeco:openblas:$rootProject.openblas_version-$rootProject.javacpp_version"
     implementation "org.bytedeco:openblas:$rootProject.openblas_version-$rootProject.javacpp_version:android-arm64"
-    implementation "com.badlogicgames.gdx:gdx-freetype:$gdxVersion"
-//	implementation(name: 'snpe-release', ext:'aar')
-//	implementation(name: 'onnxruntime-android-1.16.0', ext:'aar')
     implementation(name: 'openpilot-0.1-arm64-v8a-debug', ext: 'aar')
     implementation "org.capnproto:runtime:0.1.13"
-//    implementation('com.termux.termux-app:termux-shared:0.117') {
-//        exclude((HashMap) [group: 'com.google.code.findbugs', module: 'annotations'])
-//        exclude((HashMap) [group: 'com.google.code.findbugs', module: 'jsr305'])
-//        exclude((HashMap) [group: 'com.google.guava', module: 'guava'])
-//    }
 
     def acraVersion = "5.8.4"
     implementation "ch.acra:acra-http:$acraVersion"
@@ -130,30 +122,6 @@ dependencies {
     implementation "ch.acra:acra-limiter:$acraVersion"
 
     implementation "com.squareup.okhttp3:okhttp:4.10.0"
-
-    natives "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-arm64-v8a"
-    natives "com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-arm64-v8a"
-}
-
-// Called every time gradle gets executed, takes the native dependencies of
-// the natives configuration, and extracts them to the proper libs/ folders
-// so they get packed with the APK.
-task copyAndroidNatives() {
-    doFirst {
-        file("libs/arm64-v8a/").mkdirs()
-
-        configurations.getByName("natives").copy().files.each { jar ->
-            def outputDir = null
-            if (jar.name.endsWith("natives-arm64-v8a.jar")) outputDir = file("libs/arm64-v8a")
-            if (outputDir != null) {
-                copy {
-                    from zipTree(jar)
-                    into outputDir
-                    include "*.so"
-                }
-            }
-        }
-    }
 }
 
 task prepareHybridModelAssets(type: Copy) {
@@ -165,12 +133,31 @@ task prepareHybridModelAssets(type: Copy) {
     }
 }
 
-tasks.whenTaskAdded { t ->
-    if (t.name.contains("package")) {
-        t.dependsOn 'copyAndroidNatives'
+task prepareQtUiAssets(type: Copy) {
+    into "$buildDir/generated/qt_ui_assets/qt_ui"
+    from('../selfdrive/assets') {
+        into 'assets'
+        exclude '*.cc'
+        exclude '*.o'
+        exclude '*.qrc'
+        exclude 'skins/**'
+        exclude 'sounds/**'
     }
+    from('../selfdrive/ui') {
+        into 'ui'
+        include 'translations/languages.json'
+        include 'translations/*.qm'
+    }
+    from('../selfdrive/controls/lib') {
+        into 'controls/lib'
+        include 'alerts_offroad.json'
+    }
+}
+
+tasks.whenTaskAdded { t ->
     if (t.name.contains("Assets") || t.name.contains("Lint") || t.name.contains("lint")) {
         t.dependsOn 'prepareHybridModelAssets'
+        t.dependsOn 'prepareQtUiAssets'
     }
 }
 
@@ -193,5 +180,5 @@ task run(type: Exec) {
     }
 
     def adb = path + "/platform-tools/adb"
-    commandLine "$adb", 'shell', 'am', 'start', '-n', 'ai.flow.android/ai.flow.android.AndroidLauncher'
+    commandLine "$adb", 'shell', 'am', 'start', '-n', 'ai.flow.android/ai.flow.android.LoadingActivity'
 }

@@ -99,9 +99,43 @@ public class CameraHandler implements SensorInterface {
     }
 
     @Override
-    public void dispose() {}
+    public void dispose() {
+        stop();
+        if (backgroundThread != null) {
+            backgroundThread.quitSafely();
+            try {
+                backgroundThread.join(500);
+            } catch (InterruptedException ignored) {
+            }
+            backgroundThread = null;
+            backgroundHandler = null;
+        }
+    }
 
-    public void stop(){}
+    public void stop() {
+        if (previewSession != null) {
+            try {
+                previewSession.stopRepeating();
+                previewSession.close();
+            } catch (Throwable ignored) {
+            }
+            previewSession = null;
+        }
+        if (cameraDevice != null) {
+            try {
+                cameraDevice.close();
+            } catch (Throwable ignored) {
+            }
+            cameraDevice = null;
+        }
+        if (reader != null) {
+            try {
+                reader.close();
+            } catch (Throwable ignored) {
+            }
+            reader = null;
+        }
+    }
 
     public void start() {
         android.hardware.camera2.CameraManager manager = (android.hardware.camera2.CameraManager) context.getSystemService(Context.CAMERA_SERVICE);

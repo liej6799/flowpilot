@@ -49,7 +49,11 @@ public class ServicePandad extends Service {
                     if(device != null) {
                         UsbManager usbManager = (UsbManager) getSystemService(Context.USB_SERVICE);
                         UsbDeviceConnection usbDeviceConnection = usbManager.openDevice(device);
-                        Log.i(TAG, "Permission granted for serial "+usbDeviceConnection.getSerial());
+                        if (usbDeviceConnection == null) {
+                            Log.w(TAG, "Failed to open USB device " + device.getDeviceName());
+                            return;
+                        }
+                        Log.i(TAG, "Permission granted for serial " + usbDeviceConnection.getSerial());
                         PandaInstance pandaInstance = new PandaInstance(usbDeviceConnection.getFileDescriptor());
                         new Thread(pandaInstance).start();
                     }

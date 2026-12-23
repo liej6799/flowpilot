@@ -21,7 +21,6 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
-import com.badlogic.gdx.Gdx;
 import com.bumptech.glide.Glide;
 
 import java.io.File;

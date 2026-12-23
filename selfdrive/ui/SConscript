@@ -1,0 +1,274 @@
+import os
+import json
+
+qt_android_root = os.environ.get("QT_ANDROID_ROOT", "/opt/qt/5.15.2/android")
+if os.path.isdir(qt_android_root) and 'env' in globals():
+  pass
+
+Import('env', 'arch', 'cereal', 'messaging', 'common', 'transformations')
+
+if os.path.isdir(qt_android_root) and 'android' in str(env['CC']):
+  qenv = env.Clone()
+  qt_inc = os.path.join(qt_android_root, "include")
+  qt_lib = os.path.join(qt_android_root, "lib")
+  qt_bin = os.path.join(qt_android_root, "bin")
+  openssl_dir = "#flowy/.buildozer/android/platform/build-arm64-v8a/build/other_builds/openssl/arm64-v8a__ndk_target_24/openssl1.1"
+
+  qenv['CPPPATH'] += [
+    qt_inc,
+    os.path.join(qt_inc, "QtCore"),
+    os.path.join(qt_inc, "QtGui"),
+    os.path.join(qt_inc, "QtWidgets"),
+    os.path.join(qt_inc, "QtNetwork"),
+    os.path.join(qt_inc, "QtOpenGL"),
+    os.path.join(qt_inc, "QtConcurrent"),
+    os.path.join(qt_inc, "QtSvg"),
+    os.path.join(qt_inc, "QtXml"),
+    os.path.join(qt_inc, "QtAndroidExtras"),
+    "#third_party/qrcode",
+    os.path.join(openssl_dir, "include"),
+  ]
+  qenv['LIBPATH'] += [qt_lib, openssl_dir]
+  qenv['CCFLAGS'] = [f for f in qenv['CCFLAGS'] if f != '-Werror'] + [
+    '-DQT_NO_DEBUG', '-DQT_WIDGETS_LIB', '-DQT_GUI_LIB', '-DQT_CORE_LIB',
+    '-DQT_NETWORK_LIB', '-DQT_OPENGL_LIB', '-DQT_CONCURRENT_LIB',
+    '-DQT_SVG_LIB', '-DQT_XML_LIB', '-DQT_ANDROIDEXTRAS_LIB',
+    '-DCL_TARGET_OPENCL_VERSION=200',
+  ]
+
+  moc_headers = [
+    "ui.h",
+    "qt/api.h",
+    "qt/body.h",
+    "qt/home.h",
+    "qt/onroad.h",
+    "qt/sidebar.h",
+    "qt/util.h",
+    "qt/window.h",
+    "qt/offroad/driverview.h",
+    "qt/offroad/experimental_mode.h",
+    "qt/offroad/networking.h",
+    "qt/offroad/onboarding.h",
+    "qt/offroad/settings.h",
+    "qt/offroad/wifiManager.h",
+    "qt/widgets/cameraview.h",
+    "qt/widgets/controls.h",
+    "qt/widgets/drive_stats.h",
+    "qt/widgets/input.h",
+    "qt/widgets/keyboard.h",
+    "qt/widgets/offroad_alerts.h",
+    "qt/widgets/prime.h",
+    "qt/widgets/scrollview.h",
+    "qt/widgets/ssh_keys.h",
+    "qt/widgets/toggle.h",
+    "qt/widgets/wifi.h",
+  ]
+  moc_bin = os.path.join(qt_bin, "moc")
+  moc_srcs = []
+  for h in moc_headers:
+    dname, fname = os.path.split(h)
+    moc_out = os.path.join(dname, "moc_" + os.path.splitext(fname)[0] + ".cc") if dname else ("moc_" + os.path.splitext(fname)[0] + ".cc")
+    moc_srcs.append(qenv.Command(moc_out, h, f"{moc_bin} -D__ANDROID__ -I. -I{qt_inc} $SOURCE -o $TARGET"))
+
+  rcc_bin = os.path.join(qt_bin, "rcc")
+  assets_cc = qenv.Command("#selfdrive/assets/assets.cc", "#selfdrive/assets/assets.qrc", f"{rcc_bin} $SOURCES -o $TARGET")
+
+  lrelease_bin = os.path.join(qt_bin, "lrelease")
+  with open(File("translations/languages.json").abspath) as f:
+    languages = json.loads(f.read())
+  for l in languages.values():
+    ts = f"#selfdrive/ui/translations/{l}.ts"
+    qm = f"#selfdrive/ui/translations/{l}.qm"
+    qenv.Command(qm, ts, f"{lrelease_bin} $SOURCE -qm $TARGET")
+
+  ui_src = [
+    "ui.cc",
+    "main.cc",
+    "qt/api.cc",
+    "qt/util.cc",
+    "qt/qt_window.cc",
+    "qt/request_repeater.cc",
+    "qt/sidebar.cc",
+    "qt/onroad.cc",
+    "qt/body.cc",
+    "qt/window.cc",
+    "qt/home.cc",
+    "qt/offroad/settings.cc",
+    "qt/offroad/software_settings.cc",
+    "qt/offroad/onboarding.cc",
+    "qt/offroad/driverview.cc",
+    "qt/offroad/experimental_mode.cc",
+    "qt/offroad/networking.cc",
+    "qt/offroad/wifiManager.cc",
+    "qt/widgets/input.cc",
+    "qt/widgets/drive_stats.cc",
+    "qt/widgets/wifi.cc",
+    "qt/widgets/ssh_keys.cc",
+    "qt/widgets/toggle.cc",
+    "qt/widgets/controls.cc",
+    "qt/widgets/offroad_alerts.cc",
+    "qt/widgets/prime.cc",
+    "qt/widgets/keyboard.cc",
+    "qt/widgets/scrollview.cc",
+    "qt/widgets/cameraview.cc",
+    "#third_party/qrcode/QrCode.cc",
+    "#cereal/visionipc/visionipc_android.cc",
+    assets_cc,
+  ] + moc_srcs
+
+  ui_libs = [
+    cereal, 'messaging', common, transformations,
+    'Qt5Widgets_arm64-v8a', 'Qt5Gui_arm64-v8a', 'Qt5Core_arm64-v8a',
+    'Qt5Network_arm64-v8a', 'Qt5OpenGL_arm64-v8a', 'Qt5Concurrent_arm64-v8a',
+    'Qt5Svg_arm64-v8a', 'Qt5Xml_arm64-v8a',
+    'Qt5AndroidExtras_arm64-v8a',
+    'capnp', 'zmq', 'kj', ':libssl1.1.so', ':libcrypto1.1.so',
+    'GLESv3', 'EGL', 'android', 'log', 'dl', 'm',
+  ]
+
+  lib = qenv.SharedLibrary('flowpilot_ui_arm64-v8a', ui_src, LIBS=ui_libs)
+  qenv.Depends(lib, messaging)
+  Return()
+
+Import('qt_env', 'visionipc')
+
+base_libs = [common, messaging, cereal, visionipc, transformations, 'zmq',
+             'capnp', 'kj', 'm', 'OpenCL', 'ssl', 'crypto', 'pthread'] + qt_env["LIBS"]
+
+if arch == 'larch64':
+  base_libs.append('EGL')
+
+maps = arch in ['larch64', 'aarch64', 'x86_64']
+
+if arch == 'earch64':
+  base_libs += ['log', 'utils', 'gui', 'ui', 'CB', 'gsl', 'adreno_utils', 'cutils', 'uuid']
+
+if maps and arch != 'larch64':
+  rpath = [Dir(f"#third_party/mapbox-gl-native-qt/{arch}").srcnode().abspath]
+  qt_env["RPATH"] += rpath
+
+if arch == "Darwin":
+  del base_libs[base_libs.index('OpenCL')]
+  qt_env['FRAMEWORKS'] += ['OpenCL']
+
+qt_util = qt_env.Library("qt_util", ["#selfdrive/ui/qt/api.cc", "#selfdrive/ui/qt/util.cc"], LIBS=base_libs)
+widgets_src = ["ui.cc", "qt/widgets/input.cc", "qt/widgets/drive_stats.cc", "qt/widgets/wifi.cc",
+               "qt/widgets/ssh_keys.cc", "qt/widgets/toggle.cc", "qt/widgets/controls.cc",
+               "qt/widgets/offroad_alerts.cc", "qt/widgets/prime.cc", "qt/widgets/keyboard.cc",
+               "qt/widgets/scrollview.cc", "#third_party/qrcode/QrCode.cc",
+               "qt/request_repeater.cc", "qt/qt_window.cc"]
+
+if arch != 'earch64':
+  widgets_src += ["qt/widgets/cameraview.cc", "qt/offroad/networking.cc", "qt/offroad/wifiManager.cc"]
+else:
+  widgets_src += ["qt/widgets/cameraview_qcom.cc"]
+
+qt_env['CPPDEFINES'] = []
+if maps:
+  base_libs += ['qmapboxgl']
+  widgets_src += ["qt/maps/map_helpers.cc", "qt/maps/map_settings.cc", "qt/maps/map.cc", "qt/maps/map_panel.cc",
+                  "qt/maps/map_eta.cc", "qt/maps/map_instructions.cc"]
+  qt_env['CPPDEFINES'] += ["ENABLE_MAPS"]
+
+widgets = qt_env.Library("qt_widgets", widgets_src, LIBS=base_libs)
+Export('widgets')
+qt_libs = [widgets, qt_util] + base_libs
+
+# build assets
+assets = "#selfdrive/assets/assets.cc"
+assets_src = "#selfdrive/assets/assets.qrc"
+qt_env.Command(assets, assets_src, f"rcc $SOURCES -o $TARGET")
+qt_env.Depends(assets, Glob('#selfdrive/assets/*', exclude=[assets, assets_src, "#selfdrive/assets/assets.o"]))
+asset_obj = qt_env.Object("assets", assets)
+
+# build soundd
+qt_env.Program("soundd/_soundd", ["soundd/main.cc", "soundd/sound.cc"], LIBS=qt_libs)
+if GetOption('test'):
+  qt_env.Program("tests/playsound", "tests/playsound.cc", LIBS=base_libs)
+  qt_env.Program('tests/test_sound', ['tests/test_runner.cc', 'soundd/sound.cc', 'tests/test_sound.cc'], LIBS=qt_libs)
+
+qt_env.SharedLibrary("qt/python_helpers", ["qt/qt_window.cc"], LIBS=qt_libs)
+
+# spinner and text window
+qt_env.Program("qt/text", ["qt/text.cc"], LIBS=qt_libs)
+qt_env.Program("qt/spinner", ["qt/spinner.cc"], LIBS=qt_libs)
+
+# build main UI
+qt_src = ["main.cc", "qt/sidebar.cc", "qt/onroad.cc", "qt/body.cc",
+          "qt/window.cc", "qt/home.cc", "qt/offroad/settings.cc",
+          "qt/offroad/software_settings.cc", "qt/offroad/onboarding.cc",
+          "qt/offroad/driverview.cc", "qt/offroad/experimental_mode.cc"]
+
+qt_env.Program("_ui", qt_src + [asset_obj], LIBS=qt_libs)
+if GetOption('test'):
+  qt_src.remove("main.cc")  # replaced by test_runner
+  qt_env.Program('tests/test_translations', [asset_obj, 'tests/test_runner.cc', 'tests/test_translations.cc'] + qt_src, LIBS=qt_libs)
+  qt_env.Program('tests/ui_snapshot', [asset_obj, "tests/ui_snapshot.cc"] + qt_src, LIBS=qt_libs)
+
+
+# build translation files
+with open(File("translations/languages.json").abspath) as f:
+  languages = json.loads(f.read())
+translation_sources = [f"#selfdrive/ui/translations/{l}.ts" for l in languages.values()]
+translation_targets = [src.replace(".ts", ".qm") for src in translation_sources]
+lrelease_bin = 'third_party/qt5/larch64/bin/lrelease' if arch == 'larch64' else 'lrelease'
+
+if arch != "earch64":
+  lupdate = qt_env.Command(translation_sources, qt_src, "selfdrive/ui/update_translations.py")
+  lrelease = qt_env.Command(translation_targets, translation_sources, f"{lrelease_bin} $SOURCES")
+  qt_env.Depends(lrelease, lupdate)
+  qt_env.NoClean(translation_sources)
+  qt_env.Precious(translation_sources)
+  qt_env.NoCache(lupdate)
+
+# setup and factory resetter
+if GetOption('extras'):
+  qt_env.Program("qt/setup/reset", ["qt/setup/reset.cc"], LIBS=qt_libs)
+  qt_env.Program("qt/setup/setup", ["qt/setup/setup.cc", asset_obj],
+                 LIBS=qt_libs + ['curl', 'common', 'json11'])
+
+
+if GetOption('extras'):
+  # build updater UI
+  qt_env.Program("qt/setup/updater", ["qt/setup/updater.cc", asset_obj], LIBS=qt_libs)
+
+  # build mui
+  qt_env.Program("_mui", ["mui.cc"], LIBS=qt_libs)
+
+  # build installers
+  senv = qt_env.Clone()
+  senv['LINKFLAGS'].append('-Wl,-strip-debug')
+
+  release = "release3"
+  dashcam = "dashcam3"
+  installers = [
+    ("openpilot", release),
+    ("openpilot_test", f"{release}-staging"),
+    ("openpilot_nightly", "nightly"),
+    ("openpilot_internal", "master"),
+    ("dashcam", dashcam),
+    ("dashcam_test", f"{dashcam}-staging"),
+  ]
+
+  cont = {}
+  for brand in ("openpilot", "dashcam"):
+    cont[brand] = senv.Command(f"installer/continue_{brand}.o", f"installer/continue_{brand}.sh",
+                               "ld -r -b binary -o $TARGET $SOURCE")
+  for name, branch in installers:
+    brand = "dashcam" if "dashcam" in branch else "openpilot"
+    d = {'BRANCH': f"'\"{branch}\"'", 'BRAND': f"'\"{brand}\"'"}
+    if "internal" in name:
+      d['INTERNAL'] = "1"
+
+      import requests
+      r = requests.get("https://github.com/commaci2.keys")
+      r.raise_for_status()
+      d['SSH_KEYS'] = f'\\"{r.text.strip()}\\"'
+    obj = senv.Object(f"installer/installers/installer_{name}.o", ["installer/installer.cc"], CPPDEFINES=d)
+    f = senv.Program(f"installer/installers/installer_{name}", [obj, cont[brand]], LIBS=qt_libs)
+    # keep installers small
+    assert f[0].get_size() < 300*1e3
+
+# build watch3
+if arch in ['x86_64', 'aarch64', 'Darwin'] or GetOption('extras'):
+  qt_env.Program("watch3", ["watch3.cc"], LIBS=qt_libs + ['common', 'json11', 'zmq', 'visionipc', 'messaging'])

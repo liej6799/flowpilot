@@ -34,6 +34,7 @@ build_scons() {
   cp wrappers/libpandaflash.so android/libs/arm64-v8a
   cp cereal/libmessaging.so android/libs/arm64-v8a
   cp selfdrive/hybrid_modeld/libhybrid_modeld.so android/libs/arm64-v8a
+  cp selfdrive/ui/libflowpilot_ui_arm64-v8a.so android/libs/arm64-v8a
   cp third_party/snpe/arm64-v8a/libSNPE.so android/libs/arm64-v8a
   cp selfdrive/boardd/libpandad.so android/libs/arm64-v8a
 }

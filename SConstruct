@@ -287,6 +287,7 @@ SConscript(['common/kalman/SConscript'])
 SConscript(['common/transformations/SConscript'])
 
 SConscript(['selfdrive/hybrid_modeld/SConscript'])
+SConscript(['selfdrive/ui/SConscript'])
 SConscript(['wrappers/SConscript'])
 
 SConscript(['selfdrive/controls/lib/lateral_mpc_lib/SConscript'])

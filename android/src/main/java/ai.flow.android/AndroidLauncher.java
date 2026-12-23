@@ -1,175 +1,261 @@
 package ai.flow.android;
 
 import ai.flow.android.sensor.CameraHandler;
-import ai.flow.android.sensor.CameraManager;
+import ai.flow.android.sensor.OnroadManager;
+import ai.flow.android.sensor.PandaManager;
+import ai.flow.android.vision.NativeCameraBridge;
 import ai.flow.android.vision.NativeModelExecutor;
-import ai.flow.app.FlowUI;
 import ai.flow.common.ParamsInterface;
-import ai.flow.common.Path;
-import ai.flow.common.transformations.Camera;
-import ai.flow.common.utils;
 import ai.flow.hardware.HardwareManager;
 import ai.flow.launcher.Launcher;
-import ai.flow.modeld.*;
+import ai.flow.modeld.ModelExecutor;
 import ai.flow.sensor.SensorInterface;
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.res.AssetManager;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.Process;
-import android.os.*;
 import android.provider.Settings;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.telephony.TelephonyManager;
-import android.view.LayoutInflater;
+import android.util.Log;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
 
-import androidx.fragment.app.FragmentActivity;
-import androidx.fragment.app.FragmentTransaction;
-import com.badlogic.gdx.backends.android.AndroidApplicationConfiguration;
-import com.badlogic.gdx.backends.android.AndroidFragmentApplication;
-
 import org.acra.ACRA;
 import org.acra.ErrorReporter;
+import org.qtproject.qt5.android.bindings.QtActivity;
 
-import java.util.*;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Map;
 
-import ai.flow.android.sensor.PandaManager;
-import ai.flow.android.sensor.OnroadManager;
+/**
+ * Launches LegacyPilot's real Qt C++ UI (selfdrive/ui/ui.cc + MainWindow) via QtActivity,
+ * alongside Android Camera2, SNPE 2.32 C++ hybrid_modeld, PandaManager, and OnroadManager.
+ */
+public class AndroidLauncher extends QtActivity {
+    private static final String TAG = "AndroidLauncher";
 
+    public static Map<String, SensorInterface> sensors;
+    public static Map<String, SensorInterface> managers;
+    public static Context appContext;
+    public static ParamsInterface params;
 
-/** Launches the main android flowpilot application. */
-public class AndroidLauncher extends FragmentActivity implements AndroidFragmentApplication.Callbacks {
-	public static Map<String, SensorInterface> sensors;
-	public static Map<String, SensorInterface> managers;
-	public static Context appContext;
-	public static ParamsInterface params;
+    private Launcher launcher;
+    private ModelExecutor modelExecutor;
+    private volatile boolean running = true;
+    private Thread servicesThread;
 
-	@SuppressLint("HardwareIds")
-	@Override
-	protected void onCreate(Bundle savedInstanceState) {
-		super.onCreate(savedInstanceState);
-		appContext = getApplicationContext();
+    private static void extractAssetTree(AssetManager assets, String assetPath, File dst) throws IOException {
+        String[] children = assets.list(assetPath);
+        if (children != null && children.length > 0) {
+            if (!dst.exists() && !dst.mkdirs()) {
+                throw new IOException("Failed to create dir " + dst);
+            }
+            for (String child : children) {
+                extractAssetTree(assets, assetPath + "/" + child, new File(dst, child));
+            }
+        } else {
+            File parent = dst.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            if (dst.exists() && dst.length() > 0) {
+                return;
+            }
+            File tmp = new File(dst.getAbsolutePath() + ".tmp");
+            try (InputStream in = assets.open(assetPath);
+                 FileOutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[32 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+                out.flush();
+            }
+            if (dst.exists()) {
+                dst.delete();
+            }
+            if (!tmp.renameTo(dst)) {
+                throw new IOException("Failed to rename " + tmp + " -> " + dst);
+            }
+        }
+    }
 
-		// set environment variables from intent extras.
-		Bundle bundle = getIntent().getExtras();
-		if (bundle != null) {
-			for (String key : bundle.keySet()) {
-				if (bundle.get(key) == null)
-					continue;
-				try {
-					Os.setenv(key, (String)bundle.get(key), true);
-				} catch (Exception ignored) {
-				}
-			}
-		}
+    private void prepareQtAssets() {
+        File filesDir = getFilesDir();
+        File selfdriveDir = new File(filesDir, "selfdrive");
+        File uiDir = new File(selfdriveDir, "ui");
+        File assetsDir = new File(selfdriveDir, "assets");
+        File controlsDir = new File(selfdriveDir, "controls");
+        File stamp = new File(selfdriveDir, ".qt_assets_v3");
 
-		try {
-			Os.setenv("USE_GPU", "1", true);
-		} catch (ErrnoException e) {
-			throw new RuntimeException(e);
-		}
+        if (!stamp.exists()) {
+            AssetManager am = getAssets();
+            try {
+                extractAssetTree(am, "qt_ui/assets", assetsDir);
+                extractAssetTree(am, "qt_ui/ui", uiDir);
+                extractAssetTree(am, "qt_ui/controls", controlsDir);
+                stamp.createNewFile();
+            } catch (IOException e) {
+                Log.e(TAG, "Failed to extract Qt UI assets", e);
+            }
+        }
 
-		Window activity = getWindow();
-		HardwareManager androidHardwareManager = new AndroidHardwareManager(activity);
-		androidHardwareManager.enableScreenWakeLock(true);
-		activity.setSustainedPerformanceMode(true);
-		activity.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        try {
+            Os.setenv("FLOWPILOT_UI_DIR", uiDir.getAbsolutePath(), true);
+        } catch (ErrnoException e) {
+            Log.e(TAG, "Failed to set Qt env vars", e);
+        }
+    }
 
+    @SuppressLint("HardwareIds")
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        appContext = getApplicationContext();
 
-		params = ParamsInterface.getInstance();
+        // Set environment variables from intent extras
+        Bundle bundle = getIntent() != null ? getIntent().getExtras() : null;
+        if (bundle != null) {
+            for (String key : bundle.keySet()) {
+                if (bundle.get(key) == null) continue;
+                try {
+                    Os.setenv(key, String.valueOf(bundle.get(key)), true);
+                } catch (Exception ignored) {
+                }
+            }
+        }
 
-		TelephonyManager telephonyManager = (TelephonyManager)getSystemService(Context.TELEPHONY_SERVICE);
-		String dongleID = "";
-		if (telephonyManager != null) {
-			dongleID = Settings.Secure.getString(appContext.getContentResolver(), Settings.Secure.ANDROID_ID);
-		}
+        try {
+            Os.setenv("USE_GPU", "1", true);
+            Os.setenv("ZMQ", "1", true);
+        } catch (ErrnoException e) {
+            throw new RuntimeException(e);
+        }
 
-		// populate device specific info.
-		params.put("DongleId", dongleID);
-		params.put("DeviceManufacturer", Build.MANUFACTURER);
-		params.put("DeviceModel", Build.MODEL);
+        // Extract LegacyPilot assets/translations/QML BEFORE QtActivity spawns Qt main()
+        prepareQtAssets();
 
-		AndroidApplicationConfiguration configuration = new AndroidApplicationConfiguration();
-//		SensorManager sensorManager = new SensorManager(appContext, 20);
-		CameraHandler cameraManager = new CameraHandler(getApplication().getApplicationContext());
-//		CameraManager cameraManager = new CameraManager(getApplication().getApplicationContext(), utils.F2 || Camera.FORCE_TELE_CAM_F3 ? Camera.CAMERA_TYPE_ROAD : Camera.CAMERA_TYPE_WIDE);
+        // Boot QtActivity (loads Qt5 libraries + libflowpilot_ui_arm64-v8a.so and starts LegacyPilot main())
+        super.onCreate(savedInstanceState);
+        NativeCameraBridge.markUiLoaded();
 
-		PandaManager pandaManager = new PandaManager(getApplication().getApplicationContext());
-		OnroadManager onroadManager = new OnroadManager(getApplication().getApplicationContext());
-//		ModelparsedManager modelparsedManager = new ModelparsedManager(getApplication().getApplicationContext());
-		managers = new HashMap<String, SensorInterface>() {{
-			put("panda", pandaManager);
-			put("onroad", onroadManager);
-//			put("modelparsed", modelparsedManager);
-		}};
-		sensors = new HashMap<String, SensorInterface>() {{
-			put("roadCamera", cameraManager);
-//			put("motionSensors", sensorManager);
-		}};
+        Window activity = getWindow();
+        HardwareManager androidHardwareManager = new AndroidHardwareManager(activity);
+        androidHardwareManager.enableScreenWakeLock(true);
+        activity.setSustainedPerformanceMode(true);
+        activity.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        activity.getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
 
+        params = ParamsInterface.getInstance();
 
-		int pid = Process.myPid();
+        TelephonyManager telephonyManager = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
+        String dongleID = "";
+        if (telephonyManager != null) {
+            dongleID = Settings.Secure.getString(appContext.getContentResolver(), Settings.Secure.ANDROID_ID);
+        }
 
-		// Run LegacyPilot C++ hybrid_modeld (supercombo.dlc via SNPE 2.x GPU_FLOAT16 + OpenCL)
-		ModelExecutor modelExecutor = new NativeModelExecutor(getApplication());
-		Launcher launcher = new Launcher(sensors, modelExecutor, managers);
+        params.put("DongleId", dongleID);
+        params.put("DeviceManufacturer", Build.MANUFACTURER);
+        params.put("DeviceModel", Build.MODEL);
+        params.putInt("FlowpilotPID", Process.myPid());
 
+        ErrorReporter acra = ACRA.getErrorReporter();
+        acra.putCustomData("DongleId", dongleID);
+        acra.putCustomData("FlowpilotVersion", params.getString("Version"));
+        acra.putCustomData("GitCommit", params.getString("GitCommit"));
+        acra.putCustomData("GitBranch", params.getString("GitBranch"));
+        acra.putCustomData("GitRemote", params.getString("GitRemote"));
 
-		ErrorReporter ACRAreporter = ACRA.getErrorReporter();
-		ACRAreporter.putCustomData("DongleId", dongleID);
-//		ACRAreporter.putCustomData("AndroidAppVersion", ai.flow.app.BuildConfig.VERSION_NAME);
-		ACRAreporter.putCustomData("FlowpilotVersion", params.getString("Version"));
-		ACRAreporter.putCustomData("VersionMisMatch", checkVersionMisMatch().toString());
+        // Manage camera, panda, and SNPE GPU hybrid_modeld off the UI thread.
+        // Only run camera + SNPE GPU inference when onroad or in driver view (like LegacyPilot),
+        // keeping the CPU/GPU completely free for smooth offroad Qt UI performance.
+        servicesThread = new Thread(() -> {
+            try {
+                CameraHandler cameraManager = new CameraHandler(appContext);
+                PandaManager pandaManager = new PandaManager(appContext);
+                OnroadManager onroadManager = new OnroadManager(appContext);
 
-		ACRAreporter.putCustomData("GitCommit", params.getString("GitCommit"));
-		ACRAreporter.putCustomData("GitBranch", params.getString("GitBranch"));
-		ACRAreporter.putCustomData("GitRemote", params.getString("GitRemote"));
+                managers = new HashMap<String, SensorInterface>() {{
+                    put("panda", pandaManager);
+                    put("onroad", onroadManager);
+                }};
+                sensors = new HashMap<String, SensorInterface>() {{
+                    put("roadCamera", cameraManager);
+                }};
 
+                modelExecutor = new NativeModelExecutor(getApplication());
+                launcher = new Launcher(sensors, modelExecutor, managers);
 
-		MainFragment fragment = new MainFragment(new FlowUI(launcher, androidHardwareManager, pid));
-//		cameraManager.setLifeCycleFragment(fragment);
-		FragmentTransaction trans = getSupportFragmentManager().beginTransaction();
-		trans.replace(android.R.id.content, fragment);
-		trans.commit();
-	}
+                // Start PandaManager (lightweight USB monitor)
+                pandaManager.start();
 
-	public static class MainFragment extends AndroidFragmentApplication {
-		FlowUI flowUI;
+                boolean cameraRunning = false;
+                boolean modelRunning = false;
+                while (running) {
+                    boolean isOnroad = params.existsAndCompare("IsOnroad", true);
+                    boolean isDriverView = params.existsAndCompare("IsDriverViewEnabled", true);
+                    boolean needCamera = isOnroad || isDriverView;
 
-		MainFragment(FlowUI flowUI) {
-			this.flowUI = flowUI;
-		}
+                    if (needCamera && !cameraRunning) {
+                        cameraManager.start();
+                        cameraRunning = true;
+                    } else if (!needCamera && cameraRunning) {
+                        cameraManager.stop();
+                        cameraRunning = false;
+                    }
 
-		@Override
-		public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
-			return initializeForView(flowUI);
-		}
-	}
+                    if (isOnroad && !modelRunning) {
+                        if (!modelExecutor.isInitialized()) {
+                            modelExecutor.init();
+                        }
+                        onroadManager.start();
+                        modelExecutor.start();
+                        modelRunning = true;
+                    } else if (!isOnroad && modelRunning) {
+                        modelExecutor.stop();
+                        onroadManager.stop();
+                        modelRunning = false;
+                    }
 
-	@Override
-	protected void attachBaseContext(Context base) {
-		super.attachBaseContext(base);
-	}
+                    Thread.sleep(200);
+                }
+            } catch (InterruptedException ignored) {
+            } catch (Throwable t) {
+                Log.e(TAG, "Error in Flowpilot native services loop", t);
+            }
+        }, "FlowpilotServices");
+        servicesThread.start();
+    }
 
-	private Boolean checkVersionMisMatch() {
-		// check version mismatch between android app and github repo project.
-//		if (!params.getString("Version").equals(ai.flow.app.BuildConfig.VERSION_NAME)) {
-//			Toast.makeText(appContext, "WARNING: App version mismatch detected. Make sure you are using compatible versions of apk and github repo.", Toast.LENGTH_LONG).show();
-//			return true;
-//		}
-		return false;
-	}
-
-	@Override
-	public void exit() {
-	}
-
-	@Override
-	public void onBackPressed() {
-		return;
-	}
+    @Override
+    protected void onDestroy() {
+        running = false;
+        if (launcher != null) {
+            try {
+                launcher.dispose();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (params != null) {
+            try {
+                params.dispose();
+            } catch (Throwable ignored) {
+            }
+        }
+        super.onDestroy();
+    }
 }
-

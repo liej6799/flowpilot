@@ -17,6 +17,7 @@ if os.path.exists(Dir('#third_party/snpe/arm64-v8a').abspath) and 'android' in s
     'OpenCL', 'SNPE', 'capnp', 'zmq', 'kj', 'log', 'dl',
   ]
   lenv['CCFLAGS'] = [f for f in lenv['CCFLAGS'] if f != '-Werror'] + ['-DCL_TARGET_OPENCL_VERSION=200']
+  lenv['LINKFLAGS'] = list(lenv['LINKFLAGS']) + ['-Wl,-soname,libhybrid_modeld.so']
   lib = lenv.SharedLibrary('hybrid_modeld', android_src, LIBS=android_libs)
   lenv.Depends(lib, messaging)
   Return()

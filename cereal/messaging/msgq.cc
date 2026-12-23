@@ -10,6 +10,7 @@
 #include <csignal>
 #include <random>
 #include <string>
+#include <limits>
 
 #include <poll.h>
 #include <sys/ioctl.h>
@@ -22,7 +23,358 @@
 
 #include <stdio.h>
 
-#include "msgq.h"
+#ifdef __ANDROID__
+#include <android/log.h>
+#include <dlfcn.h>
+#include <linux/futex.h>
+#include <pthread.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <climits>
+#include <map>
+#include <mutex>
+#include <thread>
+#endif
+
+#include "cereal/messaging/msgq.h"
+
+#ifdef __ANDROID__
+namespace {
+
+#define MSGQ_ALOGI(...) __android_log_print(ANDROID_LOG_INFO, "msgq_shm", __VA_ARGS__)
+#define MSGQ_ALOGW(...) __android_log_print(ANDROID_LOG_WARN, "msgq_shm", __VA_ARGS__)
+#define MSGQ_ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, "msgq_shm", __VA_ARGS__)
+
+struct GlobalNotify {
+  std::atomic<uint32_t> seq;
+  std::atomic<uint32_t> multi_waiters;
+};
+
+struct ShmReq {
+  uint64_t total_size;
+  char name[256];
+};
+
+using ASharedMemoryCreateFn = int (*)(const char *name, size_t size);
+
+static int create_ashmem_fd(const char *name, size_t size) {
+  static ASharedMemoryCreateFn fn = reinterpret_cast<ASharedMemoryCreateFn>(
+      dlsym(RTLD_DEFAULT, "ASharedMemory_create"));
+  if (!fn) {
+    void *h = dlopen("libandroid.so", RTLD_LAZY);
+    if (h) {
+      fn = reinterpret_cast<ASharedMemoryCreateFn>(dlsym(h, "ASharedMemory_create"));
+    }
+  }
+  if (fn) {
+    int fd = fn(name, size);
+    if (fd >= 0) {
+      return fd;
+    }
+    MSGQ_ALOGW("ASharedMemory_create(%s, %zu) failed errno=%d", name, size, errno);
+  }
+#ifdef SYS_memfd_create
+  int fd = (int)syscall(SYS_memfd_create, name, 0x0001U /* MFD_CLOEXEC */);
+  if (fd >= 0) {
+    if (ftruncate(fd, (off_t)size) == 0) {
+      return fd;
+    }
+    close(fd);
+  }
+#endif
+  return -1;
+}
+
+static inline void futex_wake(std::atomic<uint32_t> *addr) {
+  syscall(SYS_futex, reinterpret_cast<uint32_t *>(addr), FUTEX_WAKE, INT_MAX, nullptr, nullptr, 0);
+}
+
+static inline void futex_wait(std::atomic<uint32_t> *addr, uint32_t expected, const struct timespec *rel_timeout) {
+  syscall(SYS_futex, reinterpret_cast<uint32_t *>(addr), FUTEX_WAIT, expected, rel_timeout, nullptr, 0);
+}
+
+static int send_fd_over_unix(int sock, int fd_to_send) {
+  char byte = (fd_to_send >= 0) ? 1 : 0;
+  struct iovec iov = { &byte, 1 };
+  struct msghdr msg = {};
+  msg.msg_iov = &iov;
+  msg.msg_iovlen = 1;
+
+  alignas(struct cmsghdr) char cbuf[CMSG_SPACE(sizeof(int))] = {};
+  if (fd_to_send >= 0) {
+    msg.msg_control = cbuf;
+    msg.msg_controllen = sizeof(cbuf);
+    struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+    cmsg->cmsg_level = SOL_SOCKET;
+    cmsg->cmsg_type = SCM_RIGHTS;
+    cmsg->cmsg_len = CMSG_LEN(sizeof(int));
+    memcpy(CMSG_DATA(cmsg), &fd_to_send, sizeof(int));
+  }
+  ssize_t n;
+  do {
+    n = sendmsg(sock, &msg, MSG_NOSIGNAL);
+  } while (n < 0 && errno == EINTR);
+  return (n == 1) ? 0 : -1;
+}
+
+static int recv_fd_over_unix(int sock) {
+  char byte = 0;
+  struct iovec iov = { &byte, 1 };
+  struct msghdr msg = {};
+  msg.msg_iov = &iov;
+  msg.msg_iovlen = 1;
+
+  alignas(struct cmsghdr) char cbuf[CMSG_SPACE(sizeof(int))] = {};
+  msg.msg_control = cbuf;
+  msg.msg_controllen = sizeof(cbuf);
+
+  ssize_t n;
+  do {
+    n = recvmsg(sock, &msg, MSG_CMSG_CLOEXEC);
+  } while (n < 0 && errno == EINTR);
+  if (n != 1 || byte != 1) {
+    return -1;
+  }
+  struct cmsghdr *cmsg = CMSG_FIRSTHDR(&msg);
+  if (!cmsg || cmsg->cmsg_level != SOL_SOCKET || cmsg->cmsg_type != SCM_RIGHTS) {
+    return -1;
+  }
+  int fd = -1;
+  memcpy(&fd, CMSG_DATA(cmsg), sizeof(int));
+  return fd;
+}
+
+static bool fill_broker_addr(struct sockaddr_un &addr, socklen_t &addr_len, bool use_abstract) {
+  memset(&addr, 0, sizeof(addr));
+  addr.sun_family = AF_UNIX;
+  if (use_abstract) {
+    const char *name = "ai.flow.android.msgq_shm";
+    addr.sun_path[0] = '\0';
+    size_t len = strlen(name);
+    memcpy(addr.sun_path + 1, name, len);
+    addr_len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + len);
+  } else {
+    const char *path = "/data/data/ai.flow.android/files/app/.comma/msgq_broker.sock";
+    strncpy(addr.sun_path, path, sizeof(addr.sun_path) - 1);
+    addr_len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + strlen(addr.sun_path) + 1);
+  }
+  return true;
+}
+
+class AndroidShmBroker {
+public:
+  static AndroidShmBroker &instance() {
+    static AndroidShmBroker *inst = new AndroidShmBroker();
+    return *inst;
+  }
+
+  void pre_fork() {
+    mtx_.lock();
+    global_mtx_.lock();
+  }
+
+  void parent_after_fork() {
+    global_mtx_.unlock();
+    mtx_.unlock();
+  }
+
+  void reset_after_fork() {
+    // Child after fork(): close inherited broker listen fd and map so child becomes a clean client
+    if (listen_fd_ >= 0) {
+      close(listen_fd_);
+      listen_fd_ = -1;
+    }
+    for (auto &kv : fds_) {
+      if (kv.second >= 0) {
+        close(kv.second);
+      }
+    }
+    fds_.clear();
+    is_broker_ = false;
+    global_notify_.store(nullptr, std::memory_order_relaxed);
+    global_mtx_.unlock();
+    mtx_.unlock();
+  }
+
+  int get_shm_fd(const std::string &name, size_t total_size) {
+    ensure_atfork();
+
+    {
+      std::lock_guard<std::mutex> lk(mtx_);
+      if (is_broker_) {
+        int fd = get_or_create_locked(name, total_size);
+        return (fd >= 0) ? fcntl(fd, F_DUPFD_CLOEXEC, 0) : -1;
+      }
+    }
+
+    for (int attempt = 0; attempt < 20; attempt++) {
+      int sock = connect_to_broker(true);
+      if (sock < 0) {
+        sock = connect_to_broker(false);
+      }
+      if (sock >= 0) {
+        ShmReq req = {};
+        req.total_size = total_size;
+        strncpy(req.name, name.c_str(), sizeof(req.name) - 1);
+        ssize_t sent = 0;
+        const char *p = reinterpret_cast<const char *>(&req);
+        while (sent < (ssize_t)sizeof(req)) {
+          ssize_t r = send(sock, p + sent, sizeof(req) - sent, MSG_NOSIGNAL);
+          if (r < 0 && errno == EINTR) continue;
+          if (r <= 0) break;
+          sent += r;
+        }
+        int fd = (sent == (ssize_t)sizeof(req)) ? recv_fd_over_unix(sock) : -1;
+        close(sock);
+        if (fd >= 0) {
+          return fd;
+        }
+      }
+
+      if (try_become_broker()) {
+        std::lock_guard<std::mutex> lk(mtx_);
+        int fd = get_or_create_locked(name, total_size);
+        return (fd >= 0) ? fcntl(fd, F_DUPFD_CLOEXEC, 0) : -1;
+      }
+
+      usleep(10000);
+    }
+
+    MSGQ_ALOGE("Failed to acquire ASharedMemory fd for %s", name.c_str());
+    return -1;
+  }
+
+  GlobalNotify *global_notify() {
+    GlobalNotify *gn = global_notify_.load(std::memory_order_acquire);
+    if (gn) return gn;
+
+    std::lock_guard<std::mutex> lk(global_mtx_);
+    gn = global_notify_.load(std::memory_order_relaxed);
+    if (gn) return gn;
+
+    int fd = get_shm_fd("__global_notify__", 4096);
+    if (fd < 0) return nullptr;
+    void *mem = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    if (mem == MAP_FAILED) return nullptr;
+    gn = reinterpret_cast<GlobalNotify *>(mem);
+    global_notify_.store(gn, std::memory_order_release);
+    return gn;
+  }
+
+private:
+  static void on_pre_fork() {
+    instance().pre_fork();
+  }
+
+  static void on_parent_fork() {
+    instance().parent_after_fork();
+  }
+
+  static void on_child_fork() {
+    instance().reset_after_fork();
+  }
+
+  void ensure_atfork() {
+    std::call_once(atfork_flag_, []() {
+      pthread_atfork(&AndroidShmBroker::on_pre_fork,
+                     &AndroidShmBroker::on_parent_fork,
+                     &AndroidShmBroker::on_child_fork);
+    });
+  }
+
+  int connect_to_broker(bool use_abstract) {
+    int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (sock < 0) return -1;
+    struct sockaddr_un addr;
+    socklen_t len = 0;
+    fill_broker_addr(addr, len, use_abstract);
+    if (connect(sock, reinterpret_cast<struct sockaddr *>(&addr), len) == 0) {
+      return sock;
+    }
+    close(sock);
+    return -1;
+  }
+
+  bool try_become_broker() {
+    std::lock_guard<std::mutex> lk(mtx_);
+    if (is_broker_) return true;
+
+    for (bool use_abstract : {true, false}) {
+      int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+      if (s < 0) continue;
+      struct sockaddr_un addr;
+      socklen_t len = 0;
+      fill_broker_addr(addr, len, use_abstract);
+      if (!use_abstract) {
+        unlink(addr.sun_path);
+      }
+      if (bind(s, reinterpret_cast<struct sockaddr *>(&addr), len) == 0 && listen(s, 64) == 0) {
+        listen_fd_ = s;
+        is_broker_ = true;
+        MSGQ_ALOGI("Started Android ASharedMemory msgq broker (pid=%d, abstract=%d)", getpid(), use_abstract ? 1 : 0);
+        std::thread(&AndroidShmBroker::serve_loop, this, s).detach();
+        return true;
+      }
+      close(s);
+    }
+    return false;
+  }
+
+  int get_or_create_locked(const std::string &name, size_t total_size) {
+    auto it = fds_.find(name);
+    if (it != fds_.end() && it->second >= 0) {
+      return it->second;
+    }
+    std::string ash_name = "cereal_" + name;
+    int fd = create_ashmem_fd(ash_name.c_str(), total_size);
+    if (fd >= 0) {
+      fds_[name] = fd;
+      MSGQ_ALOGI("Created ASharedMemory region '%s' (%zu bytes, fd=%d)", ash_name.c_str(), total_size, fd);
+    }
+    return fd;
+  }
+
+  void serve_loop(int server_fd) {
+    while (true) {
+      int client = accept4(server_fd, nullptr, nullptr, SOCK_CLOEXEC);
+      if (client < 0) {
+        if (errno == EINTR) continue;
+        break;
+      }
+      ShmReq req = {};
+      ssize_t got = 0;
+      char *p = reinterpret_cast<char *>(&req);
+      while (got < (ssize_t)sizeof(req)) {
+        ssize_t r = recv(client, p + got, sizeof(req) - got, 0);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+        got += r;
+      }
+      if (got == (ssize_t)sizeof(req) && req.total_size > 0) {
+        req.name[sizeof(req.name) - 1] = '\0';
+        int fd = -1;
+        {
+          std::lock_guard<std::mutex> lk(mtx_);
+          fd = get_or_create_locked(std::string(req.name), (size_t)req.total_size);
+        }
+        send_fd_over_unix(client, fd);
+      }
+      close(client);
+    }
+  }
+
+  std::once_flag atfork_flag_;
+  std::mutex mtx_;
+  std::mutex global_mtx_;
+  int listen_fd_ = -1;
+  bool is_broker_ = false;
+  std::map<std::string, int> fds_;
+  std::atomic<GlobalNotify *> global_notify_{nullptr};
+};
+
+}  // namespace
+#endif
 
 void sigusr2_handler(int signal) {
   assert(signal == SIGUSR2);
@@ -30,7 +382,7 @@ void sigusr2_handler(int signal) {
 
 uint64_t msgq_get_uid(void){
   std::random_device rd("/dev/urandom");
-  std::uniform_int_distribution<uint64_t> distribution(0,std::numeric_limits<uint32_t>::max());
+  std::uniform_int_distribution<uint64_t> distribution(0, std::numeric_limits<uint32_t>::max());
 
   #ifdef __APPLE__
     // TODO: this doesn't work
@@ -76,7 +428,7 @@ void msgq_reset_reader(msgq_queue_t * q){
 
 void msgq_wait_for_subscriber(msgq_queue_t *q){
   while (*q->num_readers == 0){
-    ;
+    // wait for subscriber
   }
 
   return;
@@ -84,6 +436,24 @@ void msgq_wait_for_subscriber(msgq_queue_t *q){
 
 int msgq_new_queue(msgq_queue_t * q, const char * path, size_t size){
   assert(size < 0xFFFFFFFF); // Buffer must be smaller than 2^32 bytes
+#ifdef __ANDROID__
+  size_t total_size = size + sizeof(msgq_header_t);
+  std::string key = path;
+  const char* prefix = std::getenv("OPENPILOT_PREFIX");
+  if (prefix) {
+    key = std::string(prefix) + "_" + key;
+  }
+  int fd = AndroidShmBroker::instance().get_shm_fd(key, total_size);
+  if (fd < 0) {
+    std::cout << "Warning, could not open ASharedMemory: " << key << std::endl;
+    return -1;
+  }
+  char * mem = (char*)mmap(NULL, total_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  close(fd);
+  if (mem == MAP_FAILED || mem == NULL) {
+    return -1;
+  }
+#else
   std::signal(SIGUSR2, sigusr2_handler);
 
   std::string full_path = "/dev/shm/";
@@ -110,6 +480,7 @@ int msgq_new_queue(msgq_queue_t * q, const char * path, size_t size){
   if (mem == NULL){
     return -1;
   }
+#endif
   q->mmap_p = mem;
 
   msgq_header_t *header = (msgq_header_t *)mem;
@@ -118,6 +489,9 @@ int msgq_new_queue(msgq_queue_t * q, const char * path, size_t size){
   q->num_readers = reinterpret_cast<std::atomic<uint64_t>*>(&header->num_readers);
   q->write_pointer = reinterpret_cast<std::atomic<uint64_t>*>(&header->write_pointer);
   q->write_uid = reinterpret_cast<std::atomic<uint64_t>*>(&header->write_uid);
+#ifdef __ANDROID__
+  q->notify_seq = reinterpret_cast<std::atomic<uint32_t>*>(&header->notify_seq);
+#endif
 
   for (size_t i = 0; i < NUM_READERS; i++){
     q->read_pointers[i] = reinterpret_cast<std::atomic<uint64_t>*>(&header->read_pointers[i]);
@@ -158,12 +532,14 @@ void msgq_init_publisher(msgq_queue_t * q) {
 }
 
 static void thread_signal(uint32_t tid) {
-  #ifndef SYS_tkill
+#ifdef __ANDROID__
+  UNUSED(tid);
+#elif !defined(SYS_tkill)
     // TODO: this won't work for multithreaded programs
     kill(tid, SIGUSR2);
-  #else
+#else
     syscall(SYS_tkill, tid, SIGUSR2);
-  #endif
+#endif
 }
 
 void msgq_init_subscriber(msgq_queue_t * q) {
@@ -292,10 +668,21 @@ int msgq_msg_send(msgq_msg_t * msg, msgq_queue_t *q){
   PACK64(*q->write_pointer, write_cycles, new_ptr);
 
   // Notify readers
+#ifdef __ANDROID__
+  q->notify_seq->fetch_add(1, std::memory_order_release);
+  futex_wake(q->notify_seq);
+  if (GlobalNotify *gn = AndroidShmBroker::instance().global_notify()) {
+    if (gn->multi_waiters.load(std::memory_order_acquire) > 0) {
+      gn->seq.fetch_add(1, std::memory_order_release);
+      futex_wake(&gn->seq);
+    }
+  }
+#else
   for (uint64_t i = 0; i < num_readers; i++){
     uint64_t reader_uid = *q->read_uids[i];
     thread_signal(reader_uid & 0xFFFFFFFF);
   }
+#endif
 
   return msg->size;
 }
@@ -320,9 +707,11 @@ int msgq_msg_ready(msgq_queue_t * q){
 
   uint32_t read_cycles, read_pointer;
   UNPACK64(read_cycles, read_pointer, *q->read_pointers[id]);
+  UNUSED(read_cycles);
 
   uint32_t write_cycles, write_pointer;
   UNPACK64(write_cycles, write_pointer, *q->write_pointer);
+  UNUSED(write_cycles);
 
   // Check if new message is available
   return (read_pointer != write_pointer);
@@ -350,6 +739,7 @@ int msgq_msg_recv(msgq_msg_t * msg, msgq_queue_t * q){
 
   uint32_t write_cycles, write_pointer;
   UNPACK64(write_cycles, write_pointer, *q->write_pointer);
+  UNUSED(write_cycles);
 
   char * p = q->data + read_pointer;
 
@@ -425,6 +815,83 @@ int msgq_poll(msgq_pollitem_t * items, size_t nitems, int timeout){
     if (items[i].revents) num++;
   }
 
+#ifdef __ANDROID__
+  if (num > 0 || timeout == 0) {
+    return num;
+  }
+
+  auto now_ns = []() -> int64_t {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000000000LL + t.tv_nsec;
+  };
+
+  const int64_t deadline_ns = (timeout > 0) ? (now_ns() + (int64_t)timeout * 1000000LL) : -1;
+
+  if (nitems == 0) {
+    int ms = (timeout < 0) ? 100 : timeout;
+    struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
+    nanosleep(&ts, nullptr);
+    return 0;
+  }
+
+  GlobalNotify *gn = (nitems > 1) ? AndroidShmBroker::instance().global_notify() : nullptr;
+  if (gn) {
+    gn->multi_waiters.fetch_add(1, std::memory_order_acq_rel);
+  }
+
+  while (num == 0) {
+    int64_t wait_ns = 100000000LL; // 100ms chunk when blocking indefinitely
+    if (deadline_ns >= 0) {
+      wait_ns = deadline_ns - now_ns();
+      if (wait_ns <= 0) {
+        break;
+      }
+    }
+    struct timespec rel_ts = { (time_t)(wait_ns / 1000000000LL), (long)(wait_ns % 1000000000LL) };
+
+    if (nitems == 1) {
+      std::atomic<uint32_t> *seq_ptr = items[0].q->notify_seq;
+      uint32_t seq = seq_ptr->load(std::memory_order_acquire);
+      if (msgq_msg_ready(items[0].q)) {
+        items[0].revents = 1;
+        num = 1;
+        break;
+      }
+      futex_wait(seq_ptr, seq, &rel_ts);
+    } else if (gn) {
+      uint32_t gseq = gn->seq.load(std::memory_order_acquire);
+      for (size_t i = 0; i < nitems; i++) {
+        if (items[i].revents == 0 && msgq_msg_ready(items[i].q)) {
+          items[i].revents = 1;
+          num++;
+        }
+      }
+      if (num > 0) break;
+      futex_wait(&gn->seq, gseq, &rel_ts);
+    } else {
+      struct timespec short_ts = { 0, std::min<long>(wait_ns, 2000000L) };
+      nanosleep(&short_ts, nullptr);
+    }
+
+    for (size_t i = 0; i < nitems; i++) {
+      if (items[i].revents == 0 && msgq_msg_ready(items[i].q)) {
+        items[i].revents = 1;
+        num++;
+      }
+    }
+
+    if (timeout == -1 && num == 0) {
+      // Allow caller to check signals/exit periodically when blocking forever
+      continue;
+    }
+  }
+
+  if (gn) {
+    gn->multi_waiters.fetch_sub(1, std::memory_order_acq_rel);
+  }
+  return num;
+#else
   int ms = (timeout == -1) ? 100 : timeout;
   struct timespec ts;
   ts.tv_sec = ms / 1000;
@@ -451,6 +918,7 @@ int msgq_poll(msgq_pollitem_t * items, size_t nitems, int timeout){
   }
 
   return num;
+#endif
 }
 
 bool msgq_all_readers_updated(msgq_queue_t *q) {

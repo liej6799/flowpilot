@@ -17,7 +17,6 @@
 
 int main(int argc, char *argv[]) {
 #ifdef __ANDROID__
-  setenv("ZMQ", "1", 1);
   // Change working directory to extracted selfdrive/ui so LegacyPilot's relative
   // "../assets/..." and "translations/..." paths work without modifying any UI code.
   const char *ui_dir = getenv("FLOWPILOT_UI_DIR");

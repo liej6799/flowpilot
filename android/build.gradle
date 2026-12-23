@@ -91,15 +91,10 @@ dependencies {
         'libs/QtAndroidExtras.jar',
         'libs/QtAndroidNetwork.jar'
     )
-    def camerax_version = "1.4.0-rc04"
-    implementation "androidx.camera:camera-camera2:$camerax_version"
-    implementation "androidx.camera:camera-lifecycle:$camerax_version"
-    implementation "androidx.camera:camera-view:$camerax_version"
-    implementation "androidx.camera:camera-video:$camerax_version"
+    implementation(platform("org.jetbrains.kotlin:kotlin-bom:1.8.22"))
     implementation "androidx.appcompat:appcompat:1.7.0"
     implementation 'com.github.bumptech.glide:glide:4.12.0'
     annotationProcessor 'com.github.bumptech.glide:compiler:4.12.0'
-    implementation "org.bytedeco:opencv:$opencvVersion"
 
     implementation("org.nd4j:nd4j-native-platform:$rootProject.nd4j_version") {
         exclude((HashMap) [group: 'org.bytedeco', module: 'openblas-platform'])

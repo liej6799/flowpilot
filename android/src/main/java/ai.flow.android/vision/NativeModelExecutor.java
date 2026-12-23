@@ -3,24 +3,21 @@ package ai.flow.android.vision;
 import android.app.Application;
 import android.content.res.AssetFileDescriptor;
 import android.content.res.AssetManager;
-import android.system.ErrnoException;
-import android.system.Os;
 import android.util.Log;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.ByteBuffer;
 
 import ai.flow.common.transformations.Camera;
 import ai.flow.definitions.Definitions;
 import ai.flow.modeld.ModelExecutor;
 
 /**
- * Thin Android bridge that delegates all image warping, OpenCL YUV preparation,
- * SNPE 2.x Adreno GPU_FLOAT16 inference (supercombo.dlc), and modelV2/cameraOdometry
- * publishing to LegacyPilot's C++ hybrid_modeld (libhybrid_modeld.so).
+ * Thin Android bridge that extracts supercombo.dlc + OpenCL kernels and manages the
+ * lifecycle of LegacyPilot's C++ hybrid_modeld (libhybrid_modeld.so).
+ * Frame delivery runs directly in C++ from NDK Camera2 (libcamerad.so) to libhybrid_modeld.so.
  */
 public class NativeModelExecutor extends ModelExecutor {
     private static final String TAG = "NativeModelExecutor";
@@ -35,19 +32,8 @@ public class NativeModelExecutor extends ModelExecutor {
     private volatile boolean stopped = true;
     private volatile boolean initialized = false;
 
-    private ByteBuffer directYuv;
-    private long timePerIt = 0;
-    private long iterationNum = 0;
-
     private static native boolean nativeInit(
             String modelDir, float focalX, float focalY, float cx, float cy);
-
-    private static native float nativeEvalFrame(
-            ByteBuffer yuvBuf,
-            int width, int height,
-            int yRowStride, int uvPixelStride,
-            int uOffset, int vOffset,
-            int frameId, long timestampEofNs);
 
     private static native void nativeDispose();
 
@@ -129,58 +115,7 @@ public class NativeModelExecutor extends ModelExecutor {
     public void ExecuteModel(Definitions.FrameData.Reader wideData,
                              Definitions.FrameBuffer.Reader wideBuf,
                              long processStartTimestamp) {
-        frameWideData = frameData = wideData;
-        msgFrameWideBuffer = msgFrameBuffer = wideBuf;
-
-        ByteBuffer src = wideBuf.getImage().asByteBuffer();
-        int cap = src.remaining();
-        if (directYuv == null || directYuv.capacity() < cap) {
-            directYuv = ByteBuffer.allocateDirect(cap);
-        }
-        directYuv.clear();
-        directYuv.put(src.duplicate());
-        directYuv.flip();
-
-        // Always feed live camera frames into LegacyPilot Qt UI CameraWidget (VisionIPC shim)
-        NativeCameraBridge.pushFrame(
-                directYuv,
-                wideBuf.getFrameWidth(),
-                wideBuf.getFrameHeight(),
-                wideBuf.getStride(),
-                wideBuf.getUvPixelStride(),
-                wideBuf.getUOffset(),
-                wideBuf.getVOffset(),
-                wideData.getFrameId(),
-                wideData.getTimestampEof());
-
-        if (stopped || !initialized) return;
-
-        float execMs = nativeEvalFrame(
-                directYuv,
-                wideBuf.getFrameWidth(),
-                wideBuf.getFrameHeight(),
-                wideBuf.getStride(),
-                wideBuf.getUvPixelStride(),
-                wideBuf.getUOffset(),
-                wideBuf.getVOffset(),
-                wideData.getFrameId(),
-                wideData.getTimestampEof());
-
-        if (execMs >= 0) {
-            timePerIt += (long) execMs;
-            iterationNum++;
-            if (iterationNum >= 10) {
-                ModelExecutor.AvgIterationTime = timePerIt / iterationNum;
-                timePerIt = 0;
-                iterationNum = 0;
-            }
-            int fid = wideData.getFrameId();
-            if (fid == 0 || fid == 10 || (fid % 50) == 0) {
-                Log.i(TAG, String.format("hybrid_modeld GPU frame=%d exec=%.1fms avg=%dms (%dx%d)",
-                        fid, execMs, ModelExecutor.AvgIterationTime,
-                        wideBuf.getFrameWidth(), wideBuf.getFrameHeight()));
-            }
-        }
+        // Unused: NDK Camera2 (libcamerad.so) dispatches YUV planes directly to C++ hybrid_modeld.
     }
 
     @Override

@@ -1,12 +1,12 @@
 #pragma once
-#include "messaging.h"
+
 #include <zmq.h>
 #include <string>
-#include <map>
+#include <vector>
+
+#include "cereal/messaging/messaging.h"
 
 #define MAX_POLLERS 128
-
-extern std::map<std::string, std::string> ZMQ_PROTOCOLS;
 
 class ZMQContext : public Context {
 private:

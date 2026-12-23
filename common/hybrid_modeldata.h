@@ -30,6 +30,11 @@ namespace tici_dm_crop {
   const int width = 954;
 };
 
+#ifdef __ANDROID__
+extern "C" mat3 android_fcam_intrinsic_matrix();
+#define FCAM_INTRINSIC_MATRIX android_fcam_intrinsic_matrix()
+#define ECAM_INTRINSIC_MATRIX android_fcam_intrinsic_matrix()
+#else
 const mat3 FCAM_INTRINSIC_MATRIX =
     Hardware::EON() ? (mat3){{910., 0., 1164.0 / 2,
                               0., 910., 874.0 / 2,
@@ -43,6 +48,7 @@ const mat3 FCAM_INTRINSIC_MATRIX =
 const mat3 ECAM_INTRINSIC_MATRIX = (mat3){{567.0, 0.0, 1928.0 / 2,
                                            0.0, 567.0, 1208.0 / 2,
                                            0.0, 0.0, 1.0}};
+#endif
 
 static inline mat3 get_model_yuv_transform(bool bayer = true) {
   float db_s = Hardware::EON() ? 0.5 : 1.0; // debayering does a 2x downscale on EON

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- comma.ai Panda (VID 0xbbaa = 48042, PID 0xddcc = 56780 / 0xddee = 56814) -->
+    <usb-device vendor-id="48042" product-id="56780" />
+    <usb-device vendor-id="48042" product-id="56814" />
+    <!-- comma.ai Red Panda / newer Panda (VID 0x3801 = 14337, PID 0xddcc / 0xddee) -->
+    <usb-device vendor-id="14337" product-id="56780" />
+    <usb-device vendor-id="14337" product-id="56814" />
+</resources>

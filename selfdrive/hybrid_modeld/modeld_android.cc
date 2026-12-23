@@ -73,6 +73,7 @@ struct AndroidModelContext {
   std::unique_ptr<SubMaster> sm;
 
   Eigen::Matrix<float, 3, 3, Eigen::RowMajor> cam_intrinsics;
+  Eigen::Vector3d last_rpy_calib{0.0, 0.0, 0.0};
   mat3 model_transform_main = {};
   mat3 model_transform_extra = {};
   bool live_calib_seen = false;
@@ -88,6 +89,11 @@ struct AndroidModelContext {
 
 std::mutex g_mutex;
 std::unique_ptr<AndroidModelContext> g_ctx;
+bool g_has_override_intrinsics = false;
+float g_override_fx = 930.0f;
+float g_override_fy = 930.0f;
+float g_override_cx = 640.0f;
+float g_override_cy = 360.0f;
 
 void ensure_yuv_cl(AndroidModelContext &ctx, int width, int height) {
   if (ctx.yuv_cl != nullptr && ctx.yuv_width == width && ctx.yuv_height == height) {
@@ -117,8 +123,6 @@ Java_ai_flow_android_vision_NativeModelExecutor_nativeInit(
     return JNI_TRUE;
   }
 
-  setenv("ZMQ", "1", 1);
-
   const char *model_dir = env->GetStringUTFChars(j_model_dir, nullptr);
   if (model_dir == nullptr) {
     ALOGE("model_dir is null");
@@ -130,10 +134,15 @@ Java_ai_flow_android_vision_NativeModelExecutor_nativeInit(
 
   auto ctx = std::make_unique<AndroidModelContext>();
 
+  const float fx = g_has_override_intrinsics ? g_override_fx : focal_x;
+  const float fy = g_has_override_intrinsics ? g_override_fy : focal_y;
+  const float cx_use = g_has_override_intrinsics ? g_override_cx : cx;
+  const float cy_use = g_has_override_intrinsics ? g_override_cy : cy;
   ctx->cam_intrinsics <<
-    focal_x, 0.0f, cx,
-    0.0f, focal_y, cy,
+    fx, 0.0f, cx_use,
+    0.0f, fy, cy_use,
     0.0f, 0.0f, 1.0f;
+  ALOGI("hybrid_modeld cam_intrinsics: fx=%.1f fy=%.1f cx=%.1f cy=%.1f", fx, fy, cx_use, cy_use);
 
   cl_uint num_platforms = 0;
   cl_device_id gpu_dev = nullptr;
@@ -179,65 +188,78 @@ Java_ai_flow_android_vision_NativeModelExecutor_nativeInit(
   return JNI_TRUE;
 }
 
-JNIEXPORT jfloat JNICALL
-Java_ai_flow_android_vision_NativeModelExecutor_nativeEvalFrame(
-    JNIEnv *env, jclass,
-    jobject j_yuv_buf,
-    jint width, jint height,
-    jint y_row_stride, jint uv_pixel_stride,
-    jint u_offset, jint v_offset,
-    jint frame_id, jlong timestamp_eof_ns) {
-  std::lock_guard<std::mutex> lock(g_mutex);
-  if (g_ctx == nullptr || j_yuv_buf == nullptr) {
-    return -1.0f;
+__attribute__((visibility("default")))
+void android_modeld_set_intrinsics(float fx, float fy, float cx, float cy) {
+  if (fx <= 0.0f || fy <= 0.0f || cx <= 0.0f || cy <= 0.0f) {
+    return;
   }
+  std::lock_guard<std::mutex> lock(g_mutex);
+  g_has_override_intrinsics = true;
+  g_override_fx = fx;
+  g_override_fy = fy;
+  g_override_cx = cx;
+  g_override_cy = cy;
+  if (g_ctx != nullptr) {
+    g_ctx->cam_intrinsics <<
+      fx, 0.0f, cx,
+      0.0f, fy, cy,
+      0.0f, 0.0f, 1.0f;
+    g_ctx->model_transform_main = update_calibration_android(g_ctx->last_rpy_calib, g_ctx->cam_intrinsics, false);
+    g_ctx->model_transform_extra = update_calibration_android(g_ctx->last_rpy_calib, g_ctx->cam_intrinsics, true);
+    ALOGI("Updated hybrid_modeld cam_intrinsics: fx=%.1f fy=%.1f cx=%.1f cy=%.1f", fx, fy, cx, cy);
+  }
+}
 
-  const uint8_t *src = static_cast<const uint8_t *>(env->GetDirectBufferAddress(j_yuv_buf));
-  const jlong buf_cap = env->GetDirectBufferCapacity(j_yuv_buf);
-  const size_t y_size = (size_t)width * (size_t)height;
-  const size_t uv_size = y_size / 4;
-  const size_t yuv_bytes = y_size + 2 * uv_size;
-  if (src == nullptr || buf_cap < (jlong)(y_size + uv_size)) {
-    ALOGE("Invalid YUV direct buffer: ptr=%p cap=%lld expected>=%zu", src, (long long)buf_cap, yuv_bytes);
+__attribute__((visibility("default")))
+float android_modeld_eval_planes(
+    const uint8_t *y, const uint8_t *u, const uint8_t *v,
+    int width, int height,
+    int y_row_stride, int uv_row_stride, int uv_pixel_stride,
+    uint32_t frame_id, uint64_t timestamp_eof_ns) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (g_ctx == nullptr || y == nullptr || u == nullptr || v == nullptr || width <= 0 || height <= 0) {
     return -1.0f;
   }
 
   auto &ctx = *g_ctx;
   ensure_yuv_cl(ctx, width, height);
 
-  const uint8_t *upload_ptr = src;
-  if (uv_pixel_stride != 1 || y_row_stride != width || (size_t)u_offset != y_size || (size_t)v_offset != y_size + uv_size) {
-    uint8_t *dst_y = ctx.i420_scratch.data();
-    uint8_t *dst_u = dst_y + y_size;
-    uint8_t *dst_v = dst_u + uv_size;
+  const size_t y_size = (size_t)width * (size_t)height;
+  const size_t uv_size = y_size / 4;
+  const size_t yuv_bytes = y_size + 2 * uv_size;
+  const int uv_width = width / 2;
+  const int uv_height = height / 2;
 
-    if (y_row_stride == width) {
-      std::memcpy(dst_y, src, y_size);
-    } else {
-      for (int r = 0; r < height; r++) {
-        std::memcpy(dst_y + (size_t)r * width, src + (size_t)r * y_row_stride, width);
-      }
-    }
+  uint8_t *dst_y = ctx.i420_scratch.data();
+  uint8_t *dst_u = dst_y + y_size;
+  uint8_t *dst_v = dst_u + uv_size;
 
-    if (uv_pixel_stride == 2) {
-      // Interleaved chroma (NV21/NV12): u_offset and v_offset point to first U and V byte
-      const size_t max_u = (buf_cap > u_offset) ? (size_t)(buf_cap - u_offset) : 0;
-      const size_t max_v = (buf_cap > v_offset) ? (size_t)(buf_cap - v_offset) : 0;
-      const uint8_t *su = src + u_offset;
-      const uint8_t *sv = src + v_offset;
-      for (size_t i = 0; i < uv_size; i++) {
-        const size_t idx = i * 2;
-        dst_u[i] = (idx < max_u) ? su[idx] : 128;
-        dst_v[i] = (idx < max_v) ? sv[idx] : 128;
-      }
-    } else {
-      std::memcpy(dst_u, src + u_offset, uv_size);
-      std::memcpy(dst_v, src + v_offset, uv_size);
+  if (y_row_stride == width) {
+    std::memcpy(dst_y, y, y_size);
+  } else {
+    for (int r = 0; r < height; r++) {
+      std::memcpy(dst_y + (size_t)r * width, y + (size_t)r * y_row_stride, width);
     }
-    upload_ptr = ctx.i420_scratch.data();
   }
 
-  CL_CHECK(clEnqueueWriteBuffer(ctx.queue, ctx.yuv_cl, CL_TRUE, 0, yuv_bytes, upload_ptr, 0, nullptr, nullptr));
+  if (uv_pixel_stride == 1 && uv_row_stride == uv_width) {
+    std::memcpy(dst_u, u, uv_size);
+    std::memcpy(dst_v, v, uv_size);
+  } else {
+    for (int r = 0; r < uv_height; r++) {
+      const uint8_t *su = u + (size_t)r * uv_row_stride;
+      const uint8_t *sv = v + (size_t)r * uv_row_stride;
+      uint8_t *du = dst_u + (size_t)r * uv_width;
+      uint8_t *dv = dst_v + (size_t)r * uv_width;
+      for (int c = 0; c < uv_width; c++) {
+        const size_t idx = (size_t)c * (size_t)uv_pixel_stride;
+        du[c] = su[idx];
+        dv[c] = sv[idx];
+      }
+    }
+  }
+
+  CL_CHECK(clEnqueueWriteBuffer(ctx.queue, ctx.yuv_cl, CL_TRUE, 0, yuv_bytes, dst_y, 0, nullptr, nullptr));
 
   ctx.sm->update(0);
   if (ctx.sm->updated("lateralPlan")) {
@@ -245,10 +267,12 @@ Java_ai_flow_android_vision_NativeModelExecutor_nativeEvalFrame(
   }
   if (ctx.sm->updated("liveCalibration")) {
     auto rpy_calib = (*ctx.sm)["liveCalibration"].getLiveCalibration().getRpyCalib();
-    Eigen::Vector3d device_from_calib_euler(rpy_calib[0], rpy_calib[1], rpy_calib[2]);
-    ctx.model_transform_main = update_calibration_android(device_from_calib_euler, ctx.cam_intrinsics, false);
-    ctx.model_transform_extra = update_calibration_android(device_from_calib_euler, ctx.cam_intrinsics, true);
-    ctx.live_calib_seen = true;
+    if (rpy_calib.size() == 3) {
+      ctx.last_rpy_calib = Eigen::Vector3d(rpy_calib[0], rpy_calib[1], rpy_calib[2]);
+      ctx.model_transform_main = update_calibration_android(ctx.last_rpy_calib, ctx.cam_intrinsics, false);
+      ctx.model_transform_extra = update_calibration_android(ctx.last_rpy_calib, ctx.cam_intrinsics, true);
+      ctx.live_calib_seen = true;
+    }
   }
 
   float vec_desire[DESIRE_LEN] = {0};
@@ -256,8 +280,7 @@ Java_ai_flow_android_vision_NativeModelExecutor_nativeEvalFrame(
     vec_desire[ctx.desire] = 1.0f;
   }
 
-  uint32_t u_frame_id = (uint32_t)frame_id;
-  uint32_t dropped_frames = (ctx.run_count > 0 && u_frame_id > ctx.last_frame_id) ? (u_frame_id - ctx.last_frame_id - 1) : 0;
+  uint32_t dropped_frames = (ctx.run_count > 0 && frame_id > ctx.last_frame_id) ? (frame_id - ctx.last_frame_id - 1) : 0;
   float frames_dropped = ctx.frame_dropped_filter.update((float)std::min(dropped_frames, 10U));
   if (ctx.run_count < 10) {
     ctx.frame_dropped_filter.reset(0);
@@ -279,15 +302,19 @@ Java_ai_flow_android_vision_NativeModelExecutor_nativeEvalFrame(
   float exec_sec = exec_ms / 1000.0f;
 
   if (model_output != nullptr) {
-    uint64_t ts_eof = (timestamp_eof_ns > 0) ? (uint64_t)timestamp_eof_ns : nanos_since_boot();
-    model_publish(*ctx.pm, u_frame_id, u_frame_id, u_frame_id, frame_drop_ratio, *model_output,
+    uint64_t ts_eof = (timestamp_eof_ns > 0) ? timestamp_eof_ns : nanos_since_boot();
+    model_publish(*ctx.pm, frame_id, frame_id, frame_id, frame_drop_ratio, *model_output,
                   ts_eof, exec_sec,
                   kj::ArrayPtr<const float>(ctx.model.output.data(), ctx.model.output.size()),
                   ctx.live_calib_seen || true);
-    posenet_publish(*ctx.pm, u_frame_id, dropped_frames, *model_output, ts_eof, ctx.live_calib_seen || true);
+    posenet_publish(*ctx.pm, frame_id, dropped_frames, *model_output, ts_eof, ctx.live_calib_seen || true);
   }
 
-  ctx.last_frame_id = u_frame_id;
+  if (frame_id == 0 || frame_id == 10 || (frame_id % 50) == 0) {
+    ALOGI("hybrid_modeld GPU (NDK) frame=%u exec=%.1fms (%dx%d)", frame_id, exec_ms, width, height);
+  }
+
+  ctx.last_frame_id = frame_id;
   return exec_ms;
 }
 

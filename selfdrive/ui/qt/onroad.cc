@@ -487,9 +487,16 @@ void AnnotatedCameraWidget::updateFrameMat() {
   // 2) Apply same scaling as video
   // 3) Put (0, 0) in top left corner of video
   s->car_space_transform.reset();
+#ifdef __ANDROID__
+  const qreal dpr = devicePixelRatioF();
+  s->car_space_transform.translate(w / 2.0 - x_offset / dpr, h / 2.0 - y_offset / dpr)
+      .scale(zoom / dpr, zoom / dpr)
+      .translate(-intrinsic_matrix.v[2], -intrinsic_matrix.v[5]);
+#else
   s->car_space_transform.translate(w / 2 - x_offset, h / 2 - y_offset)
       .scale(zoom, zoom)
       .translate(-intrinsic_matrix.v[2], -intrinsic_matrix.v[5]);
+#endif
   #endif
 }
 

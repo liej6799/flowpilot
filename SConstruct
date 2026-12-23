@@ -286,6 +286,7 @@ SConscript([
 SConscript(['common/kalman/SConscript'])
 SConscript(['common/transformations/SConscript'])
 
+SConscript(['system/camerad/SConscript'])
 SConscript(['selfdrive/hybrid_modeld/SConscript'])
 SConscript(['selfdrive/ui/SConscript'])
 SConscript(['wrappers/SConscript'])

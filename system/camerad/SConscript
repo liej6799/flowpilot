@@ -1,0 +1,13 @@
+Import('env', 'cereal', 'messaging', 'common')
+
+if 'android' in str(env['CC']):
+  cenv = env.Clone()
+  cenv['CCFLAGS'] = [f for f in cenv['CCFLAGS'] if f != '-Werror']
+  cenv['LINKFLAGS'] = list(cenv['LINKFLAGS']) + ['-Wl,-soname,libcamerad.so']
+  camerad_libs = [
+    cereal, 'messaging', common,
+    'camera2ndk', 'mediandk', 'android',
+    'capnp', 'zmq', 'kj', 'log', 'dl',
+  ]
+  lib = cenv.SharedLibrary('camerad', ['cameras/camera_ndk.cc'], LIBS=camerad_libs)
+  cenv.Depends(lib, messaging)

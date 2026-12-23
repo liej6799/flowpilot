@@ -234,7 +234,7 @@ def thermald_thread(end_event, hw_queue) -> None:
       in_car = pandaState.harnessStatus != log.PandaState.HarnessStatus.notConnected
 
       # Setup fan handler on first connect to panda
-      if fan_controller is None and peripheral_panda_present:
+      if fan_controller is None and peripheral_panda_present and "ANDROID_DATA" not in os.environ:
         is_uno = peripheralState.pandaType == log.PandaState.PandaType.uno
         if TICI:
           fan_controller = TiciFanController()
@@ -403,7 +403,9 @@ def thermald_thread(end_event, hw_queue) -> None:
     # statlog.sample("som_power_draw", som_power_draw)
     msg.deviceState.somPowerDrawW = som_power_draw
 
-    if not TICI:
+    if "ANDROID_DATA" in os.environ:
+      pass
+    elif not TICI:
       # Check if we need to disable charging (handled by boardd)
       msg.deviceState.chargingDisabled = power_monitor.legacy_should_disable_charging(onroad_conditions["ignition"], in_car, off_ts)
 

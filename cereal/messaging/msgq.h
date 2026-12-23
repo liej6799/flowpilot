@@ -1,15 +1,21 @@
 #pragma once
+
 #include <cstdint>
 #include <cstring>
 #include <string>
 #include <atomic>
 
+#ifdef __ANDROID__
+#define DEFAULT_SEGMENT_SIZE (2 * 1024 * 1024)
+#else
 #define DEFAULT_SEGMENT_SIZE (10 * 1024 * 1024)
-#define NUM_READERS 10
+#endif
+#define NUM_READERS 18 //default comma is 12
 #define ALIGN(n) ((n + (8 - 1)) & -8)
 
+#define UNUSED(x) (void)x
 #define UNPACK64(higher, lower, input) do {uint64_t tmp = input; higher = tmp >> 32; lower = tmp & 0xFFFFFFFF;} while (0)
-#define PACK64(output, higher, lower) output = ((uint64_t)higher << 32 ) | ((uint64_t)lower & 0xFFFFFFFF)
+#define PACK64(output, higher, lower) output = ((uint64_t)higher << 32) | ((uint64_t)lower & 0xFFFFFFFF)
 
 struct  msgq_header_t {
   uint64_t num_readers;
@@ -18,6 +24,10 @@ struct  msgq_header_t {
   uint64_t read_pointers[NUM_READERS];
   uint64_t read_valids[NUM_READERS];
   uint64_t read_uids[NUM_READERS];
+#ifdef __ANDROID__
+  uint32_t notify_seq;
+  uint32_t _pad_notify;
+#endif
 };
 
 struct msgq_queue_t {
@@ -27,6 +37,9 @@ struct msgq_queue_t {
   std::atomic<uint64_t> *read_pointers[NUM_READERS];
   std::atomic<uint64_t> *read_valids[NUM_READERS];
   std::atomic<uint64_t> *read_uids[NUM_READERS];
+#ifdef __ANDROID__
+  std::atomic<uint32_t> *notify_seq;
+#endif
   char * mmap_p;
   char * data;
   size_t size;

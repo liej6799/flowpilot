@@ -3,7 +3,6 @@ package ai.flow.android;
 import ai.flow.android.sensor.CameraHandler;
 import ai.flow.android.sensor.OnroadManager;
 import ai.flow.android.sensor.PandaManager;
-import ai.flow.android.vision.NativeCameraBridge;
 import ai.flow.android.vision.NativeModelExecutor;
 import ai.flow.common.ParamsInterface;
 import ai.flow.hardware.HardwareManager;
@@ -12,7 +11,9 @@ import ai.flow.modeld.ModelExecutor;
 import ai.flow.sensor.SensorInterface;
 import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.AssetManager;
+import android.hardware.usb.UsbManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
@@ -135,7 +136,6 @@ public class AndroidLauncher extends QtActivity {
 
         try {
             Os.setenv("USE_GPU", "1", true);
-            Os.setenv("ZMQ", "1", true);
         } catch (ErrnoException e) {
             throw new RuntimeException(e);
         }
@@ -145,20 +145,18 @@ public class AndroidLauncher extends QtActivity {
 
         // Boot QtActivity (loads Qt5 libraries + libflowpilot_ui_arm64-v8a.so and starts LegacyPilot main())
         super.onCreate(savedInstanceState);
-        NativeCameraBridge.markUiLoaded();
 
         Window activity = getWindow();
         HardwareManager androidHardwareManager = new AndroidHardwareManager(activity);
         androidHardwareManager.enableScreenWakeLock(true);
         activity.setSustainedPerformanceMode(true);
         activity.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        activity.getDecorView().setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                        | View.SYSTEM_UI_FLAG_FULLSCREEN
-                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams lp = activity.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            activity.setAttributes(lp);
+        }
+        applyFullscreenFlags();
 
         params = ParamsInterface.getInstance();
 
@@ -224,8 +222,10 @@ public class AndroidLauncher extends QtActivity {
                         }
                         onroadManager.start();
                         modelExecutor.start();
+                        cameraManager.setModelEnabled(true);
                         modelRunning = true;
                     } else if (!isOnroad && modelRunning) {
+                        cameraManager.setModelEnabled(false);
                         modelExecutor.stop();
                         onroadManager.stop();
                         modelRunning = false;
@@ -239,6 +239,34 @@ public class AndroidLauncher extends QtActivity {
             }
         }, "FlowpilotServices");
         servicesThread.start();
+    }
+
+    private void applyFullscreenFlags() {
+        Window activity = getWindow();
+        if (activity == null) return;
+        activity.getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            applyFullscreenFlags();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent != null && UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) {
+            ai.flow.flowy.ServicePandad.start(appContext != null ? appContext : getApplicationContext());
+        }
     }
 
     @Override

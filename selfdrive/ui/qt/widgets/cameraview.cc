@@ -120,11 +120,11 @@ CameraWidget::~CameraWidget() {
 // Qt uses device-independent pixels, depending on platform this may be
 // different to what OpenGL uses
 int CameraWidget::glWidth() {
-    return width() * devicePixelRatio();
+  return std::lround(width() * devicePixelRatioF());
 }
 
 int CameraWidget::glHeight() {
-  return height() * devicePixelRatio();
+  return std::lround(height() * devicePixelRatioF());
 }
 
 void CameraWidget::initializeGL() {
@@ -205,7 +205,25 @@ void CameraWidget::updateFrameMat() {
 
   if (zoomed_view) {
     if (active_stream_type == VISION_STREAM_DRIVER) {
+#ifdef __ANDROID__
+      // Cover-fill the full Android screen without stretching
+      if (stream_width > 0 && stream_height > 0 && w > 0 && h > 0) {
+        float widget_aspect = (float)w / (float)h;
+        float frame_aspect = (float)stream_width / (float)stream_height;
+        float sx = (frame_aspect >= widget_aspect) ? (frame_aspect / widget_aspect) : 1.0f;
+        float sy = (frame_aspect >= widget_aspect) ? 1.0f : (widget_aspect / frame_aspect);
+        frame_mat = (mat4){{
+          sx, 0.0, 0.0, 0.0,
+          0.0, sy, 0.0, 0.0,
+          0.0, 0.0, 1.0, 0.0,
+          0.0, 0.0, 0.0, 1.0,
+        }};
+      } else {
+        frame_mat = get_driver_view_transform(w, h, stream_width, stream_height);
+      }
+#else
       frame_mat = get_driver_view_transform(w, h, stream_width, stream_height);
+#endif
     } else {
       // Project point at "infinity" to compute x and y offsets
       // to ensure this ends up in the middle of the screen
@@ -218,6 +236,14 @@ void CameraWidget::updateFrameMat() {
         intrinsic_matrix = FCAM_INTRINSIC_MATRIX;
         zoom = 1.1;
       }
+#ifdef __ANDROID__
+      // Ensure cover-fill across any Android display size/aspect ratio (e.g. 2712x1220, 2400x1080)
+      if (intrinsic_matrix.v[2] > 0.0f && intrinsic_matrix.v[5] > 0.0f && w > 0 && h > 0) {
+        float min_cover_zoom = std::max((float)w / (2.0f * intrinsic_matrix.v[2]),
+                                        (float)h / (2.0f * intrinsic_matrix.v[5]));
+        zoom = std::max(zoom, min_cover_zoom);
+      }
+#endif
       const vec3 inf = {{1000., 0., 0.}};
       const vec3 Ep = matvecmul3(calibration, inf);
       const vec3 Kep = matvecmul3(intrinsic_matrix, Ep);
@@ -225,8 +251,8 @@ void CameraWidget::updateFrameMat() {
       float x_offset_ = (Kep.v[0] / Kep.v[2] - intrinsic_matrix.v[2]) * zoom;
       float y_offset_ = (Kep.v[1] / Kep.v[2] - intrinsic_matrix.v[5]) * zoom;
 
-      float max_x_offset = intrinsic_matrix.v[2] * zoom - w / 2 - 5;
-      float max_y_offset = intrinsic_matrix.v[5] * zoom - h / 2 - 5;
+      float max_x_offset = std::max(0.0f, intrinsic_matrix.v[2] * zoom - w / 2.0f - 5.0f);
+      float max_y_offset = std::max(0.0f, intrinsic_matrix.v[5] * zoom - h / 2.0f - 5.0f);
 
       x_offset = std::clamp(x_offset_, -max_x_offset, max_x_offset);
       y_offset = std::clamp(y_offset_, -max_y_offset, max_y_offset);

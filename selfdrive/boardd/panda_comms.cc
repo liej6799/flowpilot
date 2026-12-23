@@ -3,6 +3,17 @@
 #include <cassert>
 #include <stdexcept>
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#define PANDA_ALOGI(...) __android_log_print(ANDROID_LOG_INFO, "boardd_panda", __VA_ARGS__)
+#define PANDA_ALOGW(...) __android_log_print(ANDROID_LOG_WARN, "boardd_panda", __VA_ARGS__)
+#define PANDA_ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, "boardd_panda", __VA_ARGS__)
+#else
+#define PANDA_ALOGI(...) ((void)0)
+#define PANDA_ALOGW(...) ((void)0)
+#define PANDA_ALOGE(...) ((void)0)
+#endif
+
 #include "common/swaglog.h"
 
 static int init_usb_ctx(libusb_context **context) {
@@ -79,33 +90,54 @@ fail:
 PandaUsbHandle::PandaUsbHandle(int fd) : PandaCommsHandle(fd) {
   libusb_device *device = NULL;
   int ret;
-  libusb_set_option(ctx, LIBUSB_OPTION_NO_DEVICE_DISCOVERY, NULL);
+  int active_cfg = 0;
+  libusb_set_option(NULL, LIBUSB_OPTION_NO_DEVICE_DISCOVERY, NULL);
   int err = init_usb_ctx(&ctx);
-  if (err != 0) { goto fail; }
+  if (err != 0) {
+    PANDA_ALOGE("init_usb_ctx failed: %d", err);
+    goto fail;
+  }
 
   ret = libusb_wrap_sys_device(ctx, (intptr_t) fd, &dev_handle);
-  if (dev_handle == NULL) { goto fail; }
+  if (ret != 0 || dev_handle == NULL) {
+    PANDA_ALOGE("libusb_wrap_sys_device(fd=%d) failed: %d (%s)", fd, ret, libusb_strerror((enum libusb_error)ret));
+    goto fail;
+  }
 
   device = libusb_get_device(dev_handle);
   libusb_device_descriptor desc;
   libusb_get_device_descriptor(device, &desc);
-  if (desc.idVendor == 0xbbaa && desc.idProduct == 0xddcc) {
+  PANDA_ALOGI("Wrapped USB fd=%d VID=0x%04x PID=0x%04x", fd, desc.idVendor, desc.idProduct);
+  if ((desc.idVendor == 0xbbaa || desc.idVendor == 0x3801) &&
+      (desc.idProduct == 0xddcc || desc.idProduct == 0xddee)) {
     unsigned char desc_serial[26] = { 0 };
     ret = libusb_get_string_descriptor_ascii(dev_handle, desc.iSerialNumber, desc_serial, std::size(desc_serial));
-    if (ret < 0) { goto fail; }
-    hw_serial = std::string((char *)desc_serial, ret);
+    if (ret > 0) {
+      hw_serial = std::string((char *)desc_serial, ret);
+      PANDA_ALOGI("Panda serial: %s", hw_serial.c_str());
+    } else {
+      PANDA_ALOGW("Failed to read Panda serial string descriptor: %d", ret);
+    }
   }
 
   if (libusb_kernel_driver_active(dev_handle, 0) == 1) {
     libusb_detach_kernel_driver(dev_handle, 0);
   }
 
-  err = libusb_set_configuration(dev_handle, 1);
-  if (err != 0) { goto fail; }
+  if (libusb_get_configuration(dev_handle, &active_cfg) != 0 || active_cfg != 1) {
+    err = libusb_set_configuration(dev_handle, 1);
+    if (err != 0) {
+      PANDA_ALOGW("libusb_set_configuration(1) returned %d (%s), continuing", err, libusb_strerror((enum libusb_error)err));
+    }
+  }
 
   err = libusb_claim_interface(dev_handle, 0);
-  if (err != 0) { goto fail; }
+  if (err != 0) {
+    PANDA_ALOGE("libusb_claim_interface(0) failed: %d (%s)", err, libusb_strerror((enum libusb_error)err));
+    goto fail;
+  }
 
+  PANDA_ALOGI("PandaUsbHandle(fd=%d) ready", fd);
   return;
 
 fail:

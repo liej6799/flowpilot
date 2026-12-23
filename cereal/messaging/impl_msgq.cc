@@ -5,8 +5,8 @@
 #include <csignal>
 #include <cerrno>
 
-#include "services.h"
-#include "impl_msgq.h"
+#include "cereal/services.h"
+#include "cereal/messaging/impl_msgq.h"
 
 
 volatile sig_atomic_t msgq_do_exit = 0;
@@ -17,12 +17,7 @@ void sig_handler(int signal) {
 }
 
 static bool service_exists(std::string path){
-  for (const auto& it : services) {
-    if (it.name == path) {
-      return true;
-    }
-  }
-  return false;
+  return services.count(path) > 0;
 }
 
 
@@ -88,12 +83,14 @@ int MSGQSubSocket::connect(Context *context, std::string endpoint, std::string a
 Message * MSGQSubSocket::receive(bool non_blocking){
   msgq_do_exit = 0;
 
+#ifndef __ANDROID__
   void (*prev_handler_sigint)(int);
   void (*prev_handler_sigterm)(int);
   if (!non_blocking){
     prev_handler_sigint = std::signal(SIGINT, sig_handler);
     prev_handler_sigterm = std::signal(SIGTERM, sig_handler);
   }
+#endif
 
   msgq_msg_t msg;
 
@@ -121,11 +118,12 @@ Message * MSGQSubSocket::receive(bool non_blocking){
     }
   }
 
-
+#ifndef __ANDROID__
   if (!non_blocking){
     std::signal(SIGINT, prev_handler_sigint);
     std::signal(SIGTERM, prev_handler_sigterm);
   }
+#endif
 
   errno = msgq_do_exit ? EINTR : 0;
 

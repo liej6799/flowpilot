@@ -2173,18 +2173,6 @@ struct NavInstruction {
 }
 
 
-struct ModelRaw {
-  frameId @0 :UInt32;
-  frameIdExtra @1 :UInt32;
-  frameAge @2 :Float32;
-  frameDropPerc @3 :Float32;
-  timestampEof @4 :UInt64;
-  modelExecutionTime @5 :Float32;
-  valid @6 :Bool;
-
-  rawPredictions @7 :List(Float32);
-}
-
 struct FrameBuffer {
   image @0 :Data;
   # address is useful to share buffer within same process.
@@ -2405,7 +2393,7 @@ struct Event {
     navStatusDEPRECATED @38 :Legacy.NavStatus;
     trafficEventsDEPRECATED @43 :List(Legacy.TrafficEvent);
     liveLocationTimingDEPRECATED @44 :Legacy.LiveLocationData;
-    modelRaw @46 :ModelRaw;
+    liveLocationCorrectedDEPRECATED @46 :Legacy.LiveLocationData;
     navUpdateDEPRECATED @27 :Legacy.NavUpdate;
     roadCameraBuffer @47 :FrameBuffer;
     locationDEPRECATED @49 :Legacy.LiveLocationData;

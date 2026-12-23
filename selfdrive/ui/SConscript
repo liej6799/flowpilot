@@ -126,6 +126,7 @@ if os.path.isdir(qt_android_root) and 'android' in str(env['CC']):
     'GLESv3', 'EGL', 'android', 'log', 'dl', 'm',
   ]
 
+  qenv['LINKFLAGS'] = list(qenv['LINKFLAGS']) + ['-Wl,-soname,libflowpilot_ui_arm64-v8a.so']
   lib = qenv.SharedLibrary('flowpilot_ui_arm64-v8a', ui_src, LIBS=ui_libs)
   qenv.Depends(lib, messaging)
   Return()

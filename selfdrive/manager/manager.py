@@ -11,7 +11,6 @@ from typing import List, Tuple, Union
 if "ANDROID_DATA" in os.environ:
   os.environ.setdefault("BASEDIR", os.getcwd())
   os.environ["HOME"] = os.getcwd()
-  os.environ.setdefault("ZMQ", "1")
 
   # Python 3.11 stdlib shims so LegacyPilot car/common modules work unmodified on Android
   import enum as _enum

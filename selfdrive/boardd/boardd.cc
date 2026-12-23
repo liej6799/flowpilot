@@ -1,5 +1,16 @@
 #include "selfdrive/boardd/boardd.h"
 
+#ifdef __ANDROID__
+#include <android/log.h>
+#define BOARDD_ALOGI(...) __android_log_print(ANDROID_LOG_INFO, "boardd", __VA_ARGS__)
+#define BOARDD_ALOGW(...) __android_log_print(ANDROID_LOG_WARN, "boardd", __VA_ARGS__)
+#define BOARDD_ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, "boardd", __VA_ARGS__)
+#else
+#define BOARDD_ALOGI(...) ((void)0)
+#define BOARDD_ALOGW(...) ((void)0)
+#define BOARDD_ALOGE(...) ((void)0)
+#endif
+
 #include <sched.h>
 #include <sys/cdefs.h>
 #include <sys/resource.h>
@@ -347,7 +358,14 @@ std::optional<bool> send_panda_states(PubMaster *pm, const std::vector<Panda *> 
     for (uint32_t i = 0; i < PANDA_CAN_CNT; i++) {
       auto can_health_opt = panda->get_can_state(i);
       if (!can_health_opt) {
+#ifdef __ANDROID__
+        if (!panda->connected()) {
+          return std::nullopt;
+        }
+        continue;
+#else
         return std::nullopt;
+#endif
       }
       can_health[i] = *can_health_opt;
     }
@@ -567,6 +585,7 @@ void panda_state_thread(std::vector<Panda *> pandas, bool spoofing_started) {
         do_exit = true;
 
       } else {
+#ifndef __ANDROID__
         // check for new pandas
         for (std::string &s : Panda::list(true)) {
           if (!std::count(connected_serials.begin(), connected_serials.end(), s)) {
@@ -575,6 +594,7 @@ void panda_state_thread(std::vector<Panda *> pandas, bool spoofing_started) {
             break;
           }
         }
+#endif
       }
 
       if (do_exit) {
@@ -807,15 +827,18 @@ void boardd_main_exit() {
 void boardd_main_thread(int fd) {
   ignition = false;
   do_exit = false;
+  BOARDD_ALOGI("launching boardd on fd %d", fd);
   LOGW("launching boardd on fd %d", fd);
 
   std::vector<Panda *> pandas;
   while (!do_exit) {
     Panda *p = connect(fd, 0);
     if (!p) {
+      BOARDD_ALOGW("connect(fd=%d) failed, retrying...", fd);
       util::sleep_for(500);
       continue;
     }
+    BOARDD_ALOGI("connected to panda fd=%d hw_type=%d serial=%s", fd, (int)p->hw_type, p->hw_serial().c_str());
     pandas.push_back(p);
     break;
   }
@@ -825,7 +848,10 @@ void boardd_main_thread(int fd) {
 
     std::vector<std::thread> threads;
 
-    threads.emplace_back(panda_state_thread, pandas, getenv("STARTED") != nullptr);
+    // On Android USB connect, assert ignition so connecting Panda transitions openpilot onroad
+    const bool spoof_started = true;
+    BOARDD_ALOGI("starting boardd threads (spoof_started=%d)", spoof_started ? 1 : 0);
+    threads.emplace_back(panda_state_thread, pandas, spoof_started);
     threads.emplace_back(peripheral_control_thread, pandas[0], getenv("NO_FAN_CONTROL") != nullptr);
     #ifdef QCOM
     threads.emplace_back(pigeon_thread, pandas[0]);
@@ -840,4 +866,5 @@ void boardd_main_thread(int fd) {
   for (Panda *panda : pandas) {
     delete panda;
   }
+  BOARDD_ALOGI("boardd exited for fd %d", fd);
 }

@@ -1,4 +1,5 @@
 #include "cereal/visionipc/visionipc_client.h"
+#include "common/mat.h"
 
 #include <jni.h>
 #include <android/log.h>
@@ -9,8 +10,25 @@
 #include <cstring>
 #include <mutex>
 #include <vector>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 namespace {
+
+struct AndroidIntrinsicsState {
+  std::mutex mtx;
+  mat3 K = (mat3){{
+    930.0f, 0.0f, 640.0f,
+    0.0f, 930.0f, 360.0f,
+    0.0f, 0.0f, 1.0f
+  }};
+};
+
+AndroidIntrinsicsState &intrinsics_state() {
+  static AndroidIntrinsicsState s;
+  return s;
+}
 
 struct RingState {
   std::mutex mtx;
@@ -58,13 +76,34 @@ RingState &ring() {
 
 extern "C" {
 
-void android_visionipc_push_frame(
-    const uint8_t *yuv,
+__attribute__((visibility("default")))
+void android_visionipc_set_intrinsics(float fx, float fy, float cx, float cy) {
+  if (fx <= 0.0f || fy <= 0.0f || cx <= 0.0f || cy <= 0.0f) {
+    return;
+  }
+  auto &is = intrinsics_state();
+  std::lock_guard<std::mutex> lk(is.mtx);
+  is.K = (mat3){{
+    fx, 0.0f, cx,
+    0.0f, fy, cy,
+    0.0f, 0.0f, 1.0f
+  }};
+}
+
+__attribute__((visibility("default")))
+mat3 android_fcam_intrinsic_matrix() {
+  auto &is = intrinsics_state();
+  std::lock_guard<std::mutex> lk(is.mtx);
+  return is.K;
+}
+
+__attribute__((visibility("default")))
+void android_visionipc_push_planes(
+    const uint8_t *y, const uint8_t *u, const uint8_t *v,
     int width, int height,
-    int y_row_stride, int uv_pixel_stride,
-    int u_offset, int v_offset,
+    int y_row_stride, int uv_row_stride, int uv_pixel_stride,
     uint32_t frame_id, uint64_t timestamp_eof_ns) {
-  if (yuv == nullptr || width <= 0 || height <= 0) {
+  if (y == nullptr || u == nullptr || v == nullptr || width <= 0 || height <= 0) {
     return;
   }
 
@@ -76,38 +115,49 @@ void android_visionipc_push_frame(
   uint8_t *dst_y = r.bufs[slot].y;
   uint8_t *dst_uv = r.bufs[slot].uv;
   const size_t y_size = (size_t)width * (size_t)height;
-  const size_t uv_pairs = y_size / 4;
+  const int uv_width = width / 2;
+  const int uv_height = height / 2;
 
   // Copy Y plane
   if (y_row_stride == width) {
-    std::memcpy(dst_y, yuv, y_size);
+    std::memcpy(dst_y, y, y_size);
   } else {
     for (int row = 0; row < height; row++) {
-      std::memcpy(dst_y + (size_t)row * width, yuv + (size_t)row * y_row_stride, width);
+      std::memcpy(dst_y + (size_t)row * width, y + (size_t)row * y_row_stride, width);
     }
   }
 
   // CameraWidget shader expects NV12 (interleaved U, V in GL_RG)
-  if (uv_pixel_stride == 2) {
-    if (u_offset + 1 == v_offset) {
-      // Already NV12
-      std::memcpy(dst_uv, yuv + u_offset, uv_pairs * 2);
-    } else {
-      // NV21 (V, U) -> NV12 (U, V)
-      const uint8_t *su = yuv + u_offset;
-      const uint8_t *sv = yuv + v_offset;
-      for (size_t i = 0; i < uv_pairs; i++) {
-        dst_uv[i * 2] = su[i * 2];
-        dst_uv[i * 2 + 1] = sv[i * 2];
+  if (uv_pixel_stride == 2 && v == u + 1 && uv_row_stride == width) {
+    // Already tightly packed NV12
+    std::memcpy(dst_uv, u, (size_t)width * (size_t)uv_height);
+  } else if (uv_pixel_stride == 2 && u == v + 1) {
+    // Interleaved NV21 (V, U) -> NV12 (U, V) using ARM64 NEON byte-pair swap
+    for (int row = 0; row < uv_height; row++) {
+      const uint8_t *src = v + (size_t)row * uv_row_stride;
+      uint8_t *duv = dst_uv + (size_t)row * width;
+      int x = 0;
+#ifdef __ARM_NEON
+      for (; x + 16 <= width; x += 16) {
+        uint8x16_t pairs = vld1q_u8(src + x);
+        vst1q_u8(duv + x, vrev16q_u8(pairs));
+      }
+#endif
+      for (; x + 2 <= width; x += 2) {
+        duv[x] = src[x + 1];
+        duv[x + 1] = src[x];
       }
     }
   } else {
-    // Planar I420 -> NV12
-    const uint8_t *su = yuv + u_offset;
-    const uint8_t *sv = yuv + v_offset;
-    for (size_t i = 0; i < uv_pairs; i++) {
-      dst_uv[i * 2] = su[i];
-      dst_uv[i * 2 + 1] = sv[i];
+    for (int row = 0; row < uv_height; row++) {
+      const uint8_t *su = u + (size_t)row * uv_row_stride;
+      const uint8_t *sv = v + (size_t)row * uv_row_stride;
+      uint8_t *duv = dst_uv + (size_t)row * width;
+      for (int col = 0; col < uv_width; col++) {
+        const size_t idx = (size_t)col * (size_t)uv_pixel_stride;
+        duv[col * 2] = su[idx];
+        duv[col * 2 + 1] = sv[idx];
+      }
     }
   }
 
@@ -121,22 +171,6 @@ void android_visionipc_push_frame(
   r.has_frame = true;
   lk.unlock();
   r.cv.notify_all();
-}
-
-JNIEXPORT void JNICALL
-Java_ai_flow_android_vision_NativeCameraBridge_nativePushFrame(
-    JNIEnv *env, jclass,
-    jobject j_yuv_buf,
-    jint width, jint height,
-    jint y_row_stride, jint uv_pixel_stride,
-    jint u_offset, jint v_offset,
-    jint frame_id, jlong timestamp_eof_ns) {
-  if (j_yuv_buf == nullptr) return;
-  const uint8_t *src = static_cast<const uint8_t *>(env->GetDirectBufferAddress(j_yuv_buf));
-  if (src == nullptr) return;
-  android_visionipc_push_frame(
-      src, width, height, y_row_stride, uv_pixel_stride,
-      u_offset, v_offset, (uint32_t)frame_id, (uint64_t)timestamp_eof_ns);
 }
 
 }  // extern "C"

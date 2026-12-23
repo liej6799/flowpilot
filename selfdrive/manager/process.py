@@ -209,6 +209,7 @@ class ManagerProcess(ABC):
   def stop(self, retry: bool = True, block: bool = True, sig: Optional[signal.Signals] = None) -> Optional[int]:
     self.restart_count = 0
     self.next_restart_time = 0.0
+    self.heartbeat_seen = False
 
     if self.proc is None:
       return None

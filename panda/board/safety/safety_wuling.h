@@ -120,11 +120,23 @@ static bool wuling_tx_hook(const CANPacket_t *to_send) {
     int desired_angle = to_signed(((GET_BYTE(to_send, 4) & 0x7FU) << 8) | GET_BYTE(to_send, 5), 15);
     bool lka_active = ((GET_BYTE(to_send, 4) >> 7) & 1U) != 0U;
 
-    if (steer_angle_cmd_checks(desired_angle, lka_active, WULING_STEERING_LIMITS)) {
-      tx = false;
-    }
-    if (!lka_active && (GET_BYTE(to_send, 2) != 0U)) {
-      tx = false;
+    if (!lka_active) {
+      // NEVER block an inactive/unlock (STEER_LOCK=0, ACTIVE_2=0) frame due to USB/angle lag,
+      // otherwise EPS can miss the unlock frame and cp_loopback times out ("CAN Bus Disconnected").
+      if (GET_BYTE(to_send, 2) != 0U) {
+        tx = false;
+      } else {
+        desired_angle_last = desired_angle;
+      }
+    } else {
+      bool alka_enabled = (alternative_experience & ALT_EXP_ALKA) != 0U;
+      if (!controls_allowed && !alka_enabled) {
+        tx = false;
+      } else if (steer_angle_cmd_checks(desired_angle, true, WULING_STEERING_LIMITS)) {
+        tx = false;
+      } else {
+        // valid engaged angle command
+      }
     }
   }
 

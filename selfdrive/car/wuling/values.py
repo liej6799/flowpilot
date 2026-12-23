@@ -32,11 +32,14 @@ class CarControllerParams:
   STEER_THRESHOLD = 60
   HUD_MULTIPLIER = 0.685
 
-  ANGLE_RATE_LIMIT_UP = AngleRateLimit(speed_bp=[0., 5., 15.], angle_v=[5., .8, .15])
-  ANGLE_RATE_LIMIT_DOWN = AngleRateLimit(speed_bp=[0., 5., 15.], angle_v=[5., 3.5, 0.4])
+  # Angle limits at 50 Hz (STEER_STEP = 2), matching stock 50 Hz angle cars (Tesla)
+  ANGLE_RATE_LIMIT_UP = AngleRateLimit(speed_bp=[0., 5., 15.], angle_v=[10., 1.6, .3])
+  ANGLE_RATE_LIMIT_DOWN = AngleRateLimit(speed_bp=[0., 5., 15.], angle_v=[10., 7.0, .8])
+  MAX_ANGLE_DELTA = 20.  # deg around measured steeringAngleDeg to protect EPS
 
   ACCEL_MAX = 2.  # m/s^2
   ACCEL_MIN = -3.5  # m/s^2
+  BRAKE_ACTIVATE_ACCEL = -0.15  # m/s^2 threshold to engage hydraulic brake
 
   ACCEL_LOOKUP_BP = [0., 0., 2]
   ACCEL_LOOKUP_V = [0, 0, 100]
@@ -47,12 +50,11 @@ class CarControllerParams:
     self.MAX_GAS = 1954
     self.MAX_ACC_REGEN = 1696
     self.INACTIVE_REGEN = 1404
-    max_regen_acceleration = 0.
 
-    self.GAS_LOOKUP_BP = [0., 0., self.ACCEL_MAX]
-    self.GAS_LOOKUP_V = [self.MAX_ACC_REGEN, self.ZERO_GAS, self.MAX_GAS]
+    self.GAS_LOOKUP_BP = [0., self.ACCEL_MAX]
+    self.GAS_LOOKUP_V = [self.ZERO_GAS, self.MAX_GAS]
 
-    self.BRAKE_LOOKUP_BP = [self.ACCEL_MIN, max_regen_acceleration]
+    self.BRAKE_LOOKUP_BP = [self.ACCEL_MIN, 0.]
     self.BRAKE_LOOKUP_V = [1, self.MAX_BRAKE]
 
 

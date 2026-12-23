@@ -95,24 +95,17 @@ class CarState(CarStateBase):
     self.park_brake = pt_cp.vl["EPBStatus"]["EPBSTATUS"]
     self.pcm_acc_status = pt_cp.vl["ASCMActiveCruiseControlStatus"]["ACC_ENABLED_2"]
 
+    # Openpilot manages longitudinal/cruise state (pcmCruise = False);
+    # keeping cruiseState.enabled = False prevents false cruiseMismatch after 6s.
     ret.cruiseState.available = True
-    ret.cruiseState.enabled = True
-
-    self.is_cruise_latch = pt_cp.vl["LkasHud"]["LKA_ACTIVE"] != 0 or pt_cp.vl["LkasHud"]["LKAS_STATE"] != 0
-    if pt_cp.vl["LkasHud"]["LKA_ACTIVE"] != 0 and ret.brakePressed:
-      self.is_cruise_latch = False
-    else:
-      self.is_cruise_latch = True
-
-    if not ret.cruiseState.available:
-      self.is_cruise_latch = False
+    ret.cruiseState.enabled = False
 
     self.resume_alert = pt_cp.vl["ASCMActiveCruiseControlStatus"]["ACCResumeAlert"]
     ret.cruiseState.speed = pt_cp.vl["ASCMActiveCruiseControlStatus"]["ACCSpeedSetpoint"] * CV.KPH_TO_MS
     ret.steeringPressed = self.update_steering_pressed(abs(ret.steeringTorque) > self.params.STEER_THRESHOLD, 5)
     ret.genericToggle = bool(pt_cp.vl["BCMTurnSignals"]["HighBeamsActive"])
 
-    ret.cruiseState.standstill = ret.cruiseState.enabled == 0 and ret.cruiseState.available != 0
+    ret.cruiseState.standstill = False
     self.lkas_status = 0
     self.crz_btns_counter = pt_cp.vl["ASCMActiveCruiseControlStatus"]["COUNTER"]
     ret.brakeLightsDEPRECATED = bool(ret.brakePressed or ret.brakeHoldActive)

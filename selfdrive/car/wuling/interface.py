@@ -73,7 +73,7 @@ class CarInterface(CarInterfaceBase):
       ret,
       extra_gears=[GearShifter.sport, GearShifter.low, GearShifter.eco, GearShifter.manumatic],
       pcm_enable=self.CP.pcmCruise,
-      enable_buttons=(ButtonType.decelCruise,),
+      enable_buttons=(ButtonType.decelCruise, ButtonType.accelCruise),
     )
 
     if ret.cruiseState.standstill and not ret.brakePressed:

@@ -43,6 +43,7 @@ REPLAY = "REPLAY" in os.environ
 SIMULATION = "SIMULATION" in os.environ
 TESTING_CLOSET = "TESTING_CLOSET" in os.environ
 NOSENSOR = "NOSENSOR" in os.environ
+ANDROID = "ANDROID_DATA" in os.environ
 IGNORE_PROCESSES = {"loggerd", "encoderd", "statsd"}
 
 ThermalStatus = log.DeviceState.ThermalStatus
@@ -75,7 +76,7 @@ class Controls:
       self.pm = messaging.PubMaster(['sendcan', 'controlsState', 'carState',
                                      'carControl', 'carEvents', 'carParams'])
 
-    self.camera_packets = ["roadCameraState", "driverCameraState"]
+    self.camera_packets = ["wideRoadCameraState"] if ANDROID else ["roadCameraState", "driverCameraState"]
 
     can_timeout = None if os.environ.get('NO_CAN_TIMEOUT', False) else 20
     self.can_sock = messaging.sub_sock('can', timeout=can_timeout)
@@ -91,6 +92,8 @@ class Controls:
       ignore = ['testJoystick']
       if SIMULATION:
         ignore += ['driverCameraState', 'managerState']
+      if ANDROID:
+        ignore += ['driverMonitoringState', 'liveLocationKalman', 'liveParameters', 'liveTorqueParameters']
       self.sm = messaging.SubMaster(['deviceState', 'pandaStates', 'peripheralState', 'modelV2', 'liveCalibration',
                                      'driverMonitoringState', 'longitudinalPlan', 'lateralPlan', 'liveLocationKalman',
                                      'managerState', 'liveParameters', 'radarState', 'liveTorqueParameters', 'testJoystick'] + self.camera_packets,
@@ -197,6 +200,13 @@ class Controls:
 
     # TODO: no longer necessary, aside from process replay
     self.sm['liveParameters'].valid = True
+    if ANDROID:
+      self.sm['liveParameters'].sensorValid = True
+      self.sm['liveParameters'].stiffnessFactor = 1.0
+      self.sm['liveParameters'].steerRatio = self.CP.steerRatio
+      self.sm['liveLocationKalman'].sensorsOK = True
+      self.sm['liveLocationKalman'].posenetOK = True
+      self.sm['liveLocationKalman'].deviceStable = True
     self.can_log_mono_time = 0
 
     self.startup_event = get_startup_event(car_recognized, controller_available, len(self.CP.carFw) > 0)

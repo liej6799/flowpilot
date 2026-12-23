@@ -14,7 +14,8 @@ android {
             manifest.srcFile 'AndroidManifest.xml'
             assets.srcDirs = [
                 "$buildDir/generated/hybrid_model_assets",
-                "$buildDir/generated/qt_ui_assets"
+                "$buildDir/generated/qt_ui_assets",
+                "$buildDir/generated/panda_fw_assets"
             ]
             java.srcDirs = ['src/main/java']
             aidl.srcDirs = ['src/main/aidl']
@@ -149,10 +150,19 @@ task prepareQtUiAssets(type: Copy) {
     }
 }
 
+task preparePandaFirmwareAssets(type: Copy) {
+    into "$buildDir/generated/panda_fw_assets/panda_fw"
+    from('../panda/board/obj') {
+        include 'panda.bin.signed'
+        include 'panda_h7.bin.signed'
+    }
+}
+
 tasks.whenTaskAdded { t ->
     if (t.name.contains("Assets") || t.name.contains("Lint") || t.name.contains("lint")) {
         t.dependsOn 'prepareHybridModelAssets'
         t.dependsOn 'prepareQtUiAssets'
+        t.dependsOn 'preparePandaFirmwareAssets'
     }
 }
 

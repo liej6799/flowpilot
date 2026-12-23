@@ -254,6 +254,8 @@ public:
 
     cam_fps_t0_ms_ = millis_since_boot();
     cam_fps_frames_ = 0;
+    target_fps_ = (target_fps > 0) ? target_fps : 20;
+    next_emit_ns_ = 0;
     running_ = true;
     ALOGI("NDK Camera2 started: id=%s %dx%d target=%dfps fx=%.1f fy=%.1f cx=%.1f cy=%.1f",
           camera_id.c_str(), width, height, target_fps, cam_fx_, cam_fy_, cam_cx_, cam_cy_);
@@ -653,6 +655,26 @@ private:
     AImage_getHeight(image, &height);
     AImage_getTimestamp(image, &timestamp_ns);
 
+    // Pace delivery to target_fps_ (20 Hz) before YUV copy, Qt UI push, and model handoff.
+    // Prevents 24-30 FPS camera sensors from wasting CPU/memory bandwidth and falsely
+    // inflating modelV2.frameDropPerc (>20% -> "Driving Model Lagging").
+    if (target_fps_ > 0) {
+      const uint64_t now_ns = nanos_since_boot();
+      const uint64_t period_ns = 1000000000ULL / (uint64_t)target_fps_;
+      const uint64_t tolerance_ns = period_ns / 4;
+      if (next_emit_ns_ == 0) {
+        next_emit_ns_ = now_ns + period_ns;
+      } else if (now_ns + tolerance_ns < next_emit_ns_) {
+        AImage_delete(image);
+        return;
+      } else {
+        next_emit_ns_ += period_ns;
+        if (next_emit_ns_ + period_ns < now_ns) {
+          next_emit_ns_ = now_ns + period_ns;
+        }
+      }
+    }
+
     uint8_t *y_data = nullptr;
     uint8_t *u_data = nullptr;
     uint8_t *v_data = nullptr;
@@ -804,6 +826,8 @@ private:
   uint32_t frame_id_ = 0;
   double cam_fps_t0_ms_ = 0.0;
   int cam_fps_frames_ = 0;
+  int target_fps_ = 20;
+  uint64_t next_emit_ns_ = 0;
 
   float cam_fx_ = 930.0f;
   float cam_fy_ = 930.0f;

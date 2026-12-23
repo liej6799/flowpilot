@@ -11,6 +11,7 @@ from typing import List, Tuple, Union
 if "ANDROID_DATA" in os.environ:
   os.environ.setdefault("BASEDIR", os.getcwd())
   os.environ["HOME"] = os.getcwd()
+  os.environ["FLOWPILOT_SHM_BROKER"] = "1"
 
   # Python 3.11 stdlib shims so LegacyPilot car/common modules work unmodified on Android
   import enum as _enum
@@ -182,11 +183,19 @@ def manager_thread() -> None:
   if params.get_bool("dp_no_gps_ctrl"):
     ignore.append("ubloxd")
 
-  sm = messaging.SubMaster(['deviceState', 'carParams'], poll='deviceState')
+  android = "ANDROID_DATA" in os.environ
+  sm_services = ['deviceState', 'carParams']
+  if android:
+    sm_services += [
+      'controlsState', 'lateralPlan', 'radarState',
+      'liveCalibration', 'liveTorqueParameters',
+      'can', 'modelV2', 'cameraOdometry', 'carState',
+    ]
+  sm = messaging.SubMaster(sm_services, poll='deviceState')
   pm = messaging.PubMaster(['managerState'])
 
   write_onroad_params(False, params)
-  ensure_running(managed_processes.values(), False, params=params, CP=sm['carParams'], not_run=ignore)
+  ensure_running(managed_processes.values(), False, params=params, CP=sm['carParams'], not_run=ignore, sm=sm)
 
   started_prev = False
 
@@ -206,9 +215,9 @@ def manager_thread() -> None:
 
     started_prev = started
 
-    ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=ignore)
+    ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=ignore, sm=sm)
 
-    running = ' '.join("{}{}\u001b[0m".format("\u001b[32m" if p.proc.is_alive() else "\u001b[31m", p.name)
+    running = ' '.join("{}{}\u001b[0m".format("\u001b[32m" if p.proc.is_alive() else "\u001b[31m[DEAD]", p.name)
                        for p in managed_processes.values() if p.proc)
     print(running)
     cloudlog.debug(running)

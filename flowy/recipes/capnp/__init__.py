@@ -32,7 +32,7 @@ class CapnpRecipe(Recipe):
                 'CXX={}-clang++'.format(arch.target),
                 '--with-external-capnp',
                 '--without-fibers',
-                'CXXFLAGS=-fPIC -fPIE -shared -mno-outline-atomics',
+                'CXXFLAGS=-O3 -DNDEBUG -fPIC -fPIE -shared -mno-outline-atomics',
                 'LIBS=-ldl',
                 _env=env)
             shprint(sh.make, _env=env)

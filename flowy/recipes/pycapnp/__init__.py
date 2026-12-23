@@ -18,8 +18,9 @@ class PycapnpRecipe(PythonRecipe):
     def get_recipe_env(self, arch, **kwargs):
         env = super().get_recipe_env(arch)
         capnp_dir = Recipe.get_recipe("capnp", self.ctx).get_build_dir(arch.arch)
-        env['CXXFLAGS'] += ' -I{}/c++/src/'.format(capnp_dir)
+        env['CXXFLAGS'] += ' -O3 -DNDEBUG -I{}/c++/src/'.format(capnp_dir)
         env['CXXFLAGS'] += ' -L{}/c++/.libs/'.format(capnp_dir)
+        env['CFLAGS'] = env.get('CFLAGS', '') + ' -O3 -DNDEBUG'
         return env
 
 recipe = PycapnpRecipe()

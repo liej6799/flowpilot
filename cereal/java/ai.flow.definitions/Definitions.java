@@ -4442,7 +4442,7 @@ public final class Definitions {
           case 26 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HONGQI;
           case 27 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.BODY;
           case 28 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HYUNDAI_CANFD;
-          case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.VOLKSWAGEN_MQB_EVO;
+          case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.WULING;
           default: return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel._NOT_IN_SCHEMA;
         }
       }
@@ -4738,7 +4738,7 @@ public final class Definitions {
           case 26 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HONGQI;
           case 27 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.BODY;
           case 28 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HYUNDAI_CANFD;
-          case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.VOLKSWAGEN_MQB_EVO;
+          case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.WULING;
           default: return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel._NOT_IN_SCHEMA;
         }
       }

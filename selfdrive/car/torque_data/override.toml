@@ -74,3 +74,7 @@ legend = ["LAT_ACCEL_FACTOR", "MAX_LAT_ACCEL_MEASURED", "FRICTION"]
 # Manually checked
 "HONDA CIVIC 2022" = [2.5, 1.2, 0.15]
 "HONDA HR-V 2023" = [2.5, 1.2, 0.2]
+
+# Wuling
+"WULING ALMAZ RS PRO 2022" = [2.0, 2.0, 0.05]
+"WULING ALVEZ" = [2.0, 2.0, 0.05]

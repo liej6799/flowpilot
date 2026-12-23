@@ -79,7 +79,8 @@ cdef class AcadosOcpSolverCython:
         self.capsule = acados_solver.acados_create_capsule()
 
         # create solver
-        assert acados_solver.acados_create(self.capsule) == 0
+        if acados_solver.acados_create(self.capsule) != 0:
+            raise RuntimeError("acados_create() failed")
         self.solver_created = True
 
         # get pointers solver
@@ -553,7 +554,8 @@ cdef class AcadosOcpSolverCython:
 
         # treat parameters separately
         if field_ == 'p':
-            assert acados_solver.acados_update_params(self.capsule, stage, <double *> value.data, value.shape[0]) == 0
+            if acados_solver.acados_update_params(self.capsule, stage, <double *> value.data, value.shape[0]) != 0:
+                raise RuntimeError("acados_update_params() failed")
         else:
             if field_ not in constraints_fields + cost_fields + out_fields:
                 raise Exception("AcadosOcpSolverCython.set(): {} is not a valid argument.\
@@ -785,7 +787,8 @@ cdef class AcadosOcpSolverCython:
         cdef int n_update = value.shape[0]
         # print(f"in set_params_sparse Cython n_update {n_update}")
 
-        assert acados_solver.acados_update_params_sparse(self.capsule, stage, <int *> idx.data, <double *> value.data, n_update) == 0
+        if acados_solver.acados_update_params_sparse(self.capsule, stage, <int *> idx.data, <double *> value.data, n_update) != 0:
+            raise RuntimeError("acados_update_params_sparse() failed")
         return
 
 

@@ -6,15 +6,18 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.AssetManager;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
 import android.os.IBinder;
-import android.system.ErrnoException;
-import android.system.Os;
 import android.util.Log;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.HashMap;
 
 public class ServicePandad extends Service {
@@ -22,15 +25,23 @@ public class ServicePandad extends Service {
     private static final String TAG = "ServicePandad";
     private static final String ACTION_USB_PERMISSION = "ai.flow.flowy.USB_PERMISSION";
 
+    private static final int FLASH_UP_TO_DATE = 0;
+    private static final int FLASH_ENTERED_BOOTSTUB = 1;
+    private static final int FLASH_COMPLETED = 2;
+    private static final int MAX_BOOTSTUB_FLASH_ATTEMPTS = 2;
+
     private final Object usbLock = new Object();
     private boolean receiverRegistered = false;
     private volatile boolean serviceRunning = false;
+    private boolean pandaFlashLoaded = false;
 
     private UsbDevice activeDevice = null;
     private UsbDeviceConnection activeConnection = null;
     private Thread pandaThread = null;
     private Thread usbWatcherThread = null;
     private volatile String pendingPermissionDevice = null;
+    private int bootstubFlashAttempts = 0;
+    private long lastFlashAttemptMs = 0L;
 
     private static boolean isPandaDevice(UsbDevice device) {
         if (device == null) {
@@ -39,6 +50,41 @@ public class ServicePandad extends Service {
         int vid = device.getVendorId();
         int pid = device.getProductId();
         return (vid == 0xbbaa || vid == 0x3801) && (pid == 0xddcc || pid == 0xddee);
+    }
+
+    private static boolean isBootstubDevice(UsbDevice device) {
+        return device != null && device.getProductId() == 0xddee;
+    }
+
+    private File preparePandaFirmwareDir() {
+        File fwDir = new File(getFilesDir(), "panda_fw");
+        if (!fwDir.exists()) {
+            fwDir.mkdirs();
+        }
+        AssetManager assets = getAssets();
+        String[] files = {"panda.bin.signed", "panda_h7.bin.signed"};
+        for (String name : files) {
+            File dst = new File(fwDir, name);
+            File tmp = new File(fwDir, name + ".tmp");
+            try (InputStream in = assets.open("panda_fw/" + name);
+                 FileOutputStream out = new FileOutputStream(tmp)) {
+                byte[] buf = new byte[16 * 1024];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    out.write(buf, 0, n);
+                }
+                out.flush();
+                if (dst.exists()) {
+                    dst.delete();
+                }
+                if (!tmp.renameTo(dst)) {
+                    Log.w(TAG, "Failed to move firmware file into place: " + dst);
+                }
+            } catch (IOException e) {
+                Log.w(TAG, "Unable to extract panda_fw/" + name + " from assets", e);
+            }
+        }
+        return fwDir;
     }
 
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
@@ -63,6 +109,10 @@ public class ServicePandad extends Service {
                     }
                     if (usbDevice != null && usbDevice.getDeviceName().equals(pendingPermissionDevice)) {
                         pendingPermissionDevice = null;
+                    }
+                    // Only reset bootstub retry counter if user physically unplugged (>4s after last flash)
+                    if (System.currentTimeMillis() - lastFlashAttemptMs > 4000L) {
+                        bootstubFlashAttempts = 0;
                     }
                 }
             } else if (ACTION_USB_PERMISSION.equals(action)) {
@@ -89,6 +139,9 @@ public class ServicePandad extends Service {
 
         synchronized (usbLock) {
             if (activeDevice != null && pandaThread != null && pandaThread.isAlive()) {
+                return;
+            }
+            if (isBootstubDevice(device) && bootstubFlashAttempts >= MAX_BOOTSTUB_FLASH_ATTEMPTS) {
                 return;
             }
         }
@@ -125,6 +178,11 @@ public class ServicePandad extends Service {
                 Log.i(TAG, "Panda already running on " + activeDevice.getDeviceName());
                 return;
             }
+            if (isBootstubDevice(device) && bootstubFlashAttempts >= MAX_BOOTSTUB_FLASH_ATTEMPTS) {
+                Log.w(TAG, "Skipping bootstub flash after " + bootstubFlashAttempts
+                        + " attempts (Panda may need debug bootstub via DFU); unplug and replug to retry");
+                return;
+            }
 
             UsbDeviceConnection conn = usbManager.openDevice(device);
             if (conn == null) {
@@ -139,12 +197,48 @@ public class ServicePandad extends Service {
                 return;
             }
 
+            final boolean bootstubPid = isBootstubDevice(device);
             activeDevice = device;
             activeConnection = conn;
-            Log.i(TAG, "Opening Panda " + device.getDeviceName() + " fd=" + fd + " serial=" + conn.getSerial());
+            Log.i(TAG, "Opening Panda " + device.getDeviceName()
+                    + String.format(" (VID=0x%04x PID=0x%04x)", device.getVendorId(), device.getProductId())
+                    + " fd=" + fd + " serial=" + conn.getSerial());
 
             pandaThread = new Thread(() -> {
                 try {
+                    if (pandaFlashLoaded) {
+                        File fwDir = new File(getFilesDir(), "panda_fw");
+                        if (!new File(fwDir, "panda.bin.signed").exists()) {
+                            fwDir = new File(getFilesDir(), "app/panda/board/obj");
+                        }
+                        int flashStatus = nativeCheckOrFlashPanda(fd, fwDir.getAbsolutePath());
+                        if (flashStatus == FLASH_ENTERED_BOOTSTUB) {
+                            lastFlashAttemptMs = System.currentTimeMillis();
+                            Log.i(TAG, "Panda rebooting into bootstub for firmware update");
+                            return;
+                        } else if (flashStatus == FLASH_COMPLETED) {
+                            synchronized (usbLock) {
+                                bootstubFlashAttempts++;
+                                lastFlashAttemptMs = System.currentTimeMillis();
+                            }
+                            Log.i(TAG, "Panda firmware flashed successfully; waiting for reboot into app mode");
+                            return;
+                        } else if (flashStatus == FLASH_UP_TO_DATE) {
+                            synchronized (usbLock) {
+                                bootstubFlashAttempts = 0;
+                            }
+                            Log.i(TAG, "Panda firmware verified up to date; starting boardd");
+                        } else {
+                            Log.w(TAG, "Panda firmware check/flash returned error (" + flashStatus + ")");
+                            if (bootstubPid) {
+                                synchronized (usbLock) {
+                                    bootstubFlashAttempts++;
+                                    lastFlashAttemptMs = System.currentTimeMillis();
+                                }
+                                return;
+                            }
+                        }
+                    }
                     nativeStart(fd);
                 } catch (Throwable t) {
                     Log.e(TAG, "boardd nativeStart failed", t);
@@ -217,6 +311,15 @@ public class ServicePandad extends Service {
     public void onCreate() {
         super.onCreate();
         System.loadLibrary("pandad");
+        try {
+            System.loadLibrary("pandaflash");
+            pandaFlashLoaded = true;
+            preparePandaFirmwareDir();
+            Log.i(TAG, "Loaded libpandaflash and prepared panda_fw assets");
+        } catch (Throwable t) {
+            pandaFlashLoaded = false;
+            Log.w(TAG, "Failed to load libpandaflash; skipping auto-flash", t);
+        }
     }
 
     @Override
@@ -259,7 +362,7 @@ public class ServicePandad extends Service {
             scanConnectedPandas();
         }
 
-        return startType();
+        return START_STICKY;
     }
 
     public static void start(Context ctx) {
@@ -287,7 +390,7 @@ public class ServicePandad extends Service {
         super.onDestroy();
     }
 
-    // Native part
+    public static native int nativeCheckOrFlashPanda(int fd, String fwDir);
     public static native void nativeStart(int fd);
     public static native void nativeStop();
 }

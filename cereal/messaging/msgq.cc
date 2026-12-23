@@ -191,6 +191,7 @@ public:
     }
     fds_.clear();
     is_broker_ = false;
+    is_forked_child_ = true;
     global_notify_.store(nullptr, std::memory_order_relaxed);
     global_mtx_.unlock();
     mtx_.unlock();
@@ -207,7 +208,9 @@ public:
       }
     }
 
-    for (int attempt = 0; attempt < 20; attempt++) {
+    const bool prefer_broker = (!is_forked_child_) && (std::getenv("FLOWPILOT_SHM_BROKER") != nullptr);
+    const int max_attempts = prefer_broker ? 20 : 120;
+    for (int attempt = 0; attempt < max_attempts; attempt++) {
       int sock = connect_to_broker(true);
       if (sock < 0) {
         sock = connect_to_broker(false);
@@ -231,13 +234,13 @@ public:
         }
       }
 
-      if (try_become_broker()) {
+      if ((prefer_broker || attempt >= 100) && try_become_broker()) {
         std::lock_guard<std::mutex> lk(mtx_);
         int fd = get_or_create_locked(name, total_size);
         return (fd >= 0) ? fcntl(fd, F_DUPFD_CLOEXEC, 0) : -1;
       }
 
-      usleep(10000);
+      usleep(prefer_broker ? 10000 : 50000);
     }
 
     MSGQ_ALOGE("Failed to acquire ASharedMemory fd for %s", name.c_str());
@@ -369,6 +372,7 @@ private:
   std::mutex global_mtx_;
   int listen_fd_ = -1;
   bool is_broker_ = false;
+  bool is_forked_child_ = false;
   std::map<std::string, int> fds_;
   std::atomic<GlobalNotify *> global_notify_{nullptr};
 };

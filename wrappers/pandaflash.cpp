@@ -1,182 +1,145 @@
-// IMPORTANT: REQUIRES UNMERGED https://github.com/libusb/libusb/pull/1164
-#define PY_SSIZE_T_CLEAN
-#include <string>
 #include <jni.h>
 #include <unistd.h>
-#include "android/log.h"
-#include <vector>
-#include <stdio.h>
-#include <libusb/libusb.h>
-#include <iostream>
-#include <numeric>
+#include <android/log.h>
+
+#include <algorithm>
+#include <cstdint>
 #include <fstream>
+#include <numeric>
+#include <string>
+#include <vector>
 
-#define  LOG_TAG    "pandaflash"
-#define  LOGE(...)  __android_log_print(ANDROID_LOG_ERROR,LOG_TAG,__VA_ARGS__)
-#define  LOGW(...)  __android_log_print(ANDROID_LOG_WARN,LOG_TAG,__VA_ARGS__)
-#define  LOGD(...)  __android_log_print(ANDROID_LOG_DEBUG,LOG_TAG,__VA_ARGS__)
-#define  LOGI(...)  __android_log_print(ANDROID_LOG_INFO,LOG_TAG,__VA_ARGS__)
+#include <libusb/libusb.h>
 
+#define LOG_TAG "pandaflash"
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
+
+namespace {
+
+constexpr int FLASH_UP_TO_DATE = 0;
+constexpr int FLASH_ENTERED_BOOTSTUB = 1;
+constexpr int FLASH_COMPLETED = 2;
+constexpr int FLASH_ERROR = -1;
+
+constexpr uint8_t REQ_IN = LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE;
+constexpr uint8_t REQ_OUT = LIBUSB_ENDPOINT_OUT | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE;
+constexpr unsigned int USB_TIMEOUT_MS = 5000;
 
 struct McuConfig {
-  std::string mcu;
-  int mcu_idcode;
+  const char *mcu;
   std::vector<int> sector_sizes;
-  int sector_count;
-  int uid_address;
-  int block_size;
-  int serial_number_address;
-  int app_address;
-  std::string app_fn;
-  int bootstub_address;
-  std::string bootstub_fn;
-
-  int sector_address(int i) const {
-    // assume bootstub is in sector 0
-    int address = bootstub_address;
-    for (int j = 0; j < i; ++j) {
-      address += sector_sizes[j];
-    }
-    return address;
-  }
+  const char *app_fn;
 };
 
-// Define F4Config and H7Config constants
 const McuConfig F4Config = {
   "STM32F4",
-  0x463,
-  {0x4000, 0x4000, 0x4000, 0x4000, 0x10000, 0x20000, 0x20000, 0x20000, 0x20000, 0x20000, 0x20000, 0x20000, 0x20000, 0x20000, 0x20000, 0x20000},
-  16,
-  0x1FFF7A10,
-  0x800,
-  0x1FFF79C0,
-  0x8004000,
+  {0x4000, 0x4000, 0x4000, 0x4000, 0x10000,
+   0x20000, 0x20000, 0x20000, 0x20000, 0x20000,
+   0x20000, 0x20000, 0x20000, 0x20000, 0x20000, 0x20000},
   "panda.bin.signed",
-  0x8000000,
-  "bootstub.panda.bin"
 };
 
 const McuConfig H7Config = {
   "STM32H7",
-  0x483,
   {0x20000, 0x20000, 0x20000, 0x20000, 0x20000, 0x20000, 0x20000},
-  8,
-  0x1FF1E800,
-  0x400,
-  0x080FFFC0,
-  0x8020000,
   "panda_h7.bin.signed",
-  0x8000000,
-  "bootstub.panda_h7.bin"
 };
 
 enum class McuType {
   F4,
   H7,
-  UNKNOWN
+  UNKNOWN,
 };
 
-McuConfig get_mcu_config(McuType mcu_type) {
-  if (mcu_type == McuType::H7) {
-    return H7Config;
-  }
-  return F4Config;
-}
-
-void open_panda(libusb_context* ctx, libusb_device_handle** dev_handle) {
-  ssize_t num_devices;
-  libusb_device** dev_list = NULL;
-
-  while (1) {
-    num_devices = libusb_get_device_list(ctx, &dev_list);
-    for (size_t i = 0; i < num_devices; ++i) {
-      libusb_device_descriptor desc;
-      libusb_get_device_descriptor(dev_list[i], &desc);
-
-      // Check for both panda vendor IDs and product IDs
-      if ((desc.idVendor == 0xbbaa || desc.idVendor == 0x3801) &&
-          (desc.idProduct == 0xddcc || desc.idProduct == 0xddee)) {
-        int ret = 0;
-        ret = libusb_open(dev_list[i], dev_handle);
-        if(ret == 0) {
-          return;
-        }
-      }
-    }
-    usleep(500000L);
-  }
-}
-
-McuType get_mcu_type(libusb_device_handle *dev_handle) {
-  // Get hardware type
-  unsigned char hw_type[0x40];
-  int r = libusb_control_transfer(
-      dev_handle,
-      LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE,
-      0xc1, // bRequest
-      0, // wValue
-      0, // wIndex
-      hw_type, // Data buffer
-      0x40, // Length of data buffer
-      0 // Timeout in milliseconds
-  );
-  if (r < 0) {
+McuType get_mcu_type(libusb_device_handle *handle) {
+  unsigned char hw_type[0x40] = {0};
+  int r = libusb_control_transfer(handle, REQ_IN, 0xc1, 0, 0, hw_type, sizeof(hw_type), USB_TIMEOUT_MS);
+  if (r < 1) {
+    LOGE("Failed to read hw_type (0xc1): %d", r);
     return McuType::UNKNOWN;
   }
-  if (hw_type[0] == 0x01 || hw_type[0] == 0x02 || hw_type[0] == 0x03) {
-    return McuType::F4;
-  } else if (hw_type[0] == 0x07 || hw_type[0] == 0x08) {
-    return McuType::H7;
-  } else {
-    return McuType::UNKNOWN;
+  LOGI("Panda hw_type=0x%02x", hw_type[0]);
+  switch (hw_type[0]) {
+    case 0x01:  // White
+    case 0x02:  // Grey
+    case 0x03:  // Black
+    case 0x05:  // Uno
+    case 0x06:  // Dos
+      return McuType::F4;
+    case 0x07:  // Red
+    case 0x08:  // Red v2
+      return McuType::H7;
+    default:
+      LOGE("Unsupported Panda hw_type=0x%02x", hw_type[0]);
+      return McuType::UNKNOWN;
   }
 }
 
-void reset(libusb_device_handle *dev_handle, bool bootstub) {
-  libusb_control_transfer(
-          dev_handle,
-          LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE,
-          0xd1, // bRequest
-          bootstub ? 1 : 0, // wValue (1 for bootstub, 0 for normal reset)
-          0, // wIndex
-          nullptr, // Data buffer (not used here)
-          0, // Length of data buffer
-          15000 // Timeout in milliseconds
-      );
-}
-
-bool flasher_present(libusb_device_handle* handle) {
-  std::vector<uint8_t> fr(0x0c); // Buffer to store the received data
-
-  int bytes_received = libusb_control_transfer(
-      handle,
-      LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE,
-      0xb0, // bRequest
-      0, // wValue
-      0, // wIndex
-      fr.data(), // Data buffer
-      fr.size(), // Length of data buffer
-      0 // Timeout in milliseconds
-  );
-
-  if (bytes_received != 0x0c) {
-    LOGE("Failed to read data from device");
+bool flasher_present(libusb_device_handle *handle) {
+  uint8_t fr[0x0c] = {0};
+  int r = libusb_control_transfer(handle, REQ_IN, 0xb0, 0, 0, fr, sizeof(fr), 1000);
+  if (r != sizeof(fr)) {
     return false;
   }
-
-  // Check if bytes 4 to 7 match the expected signature
   return (fr[4] == 0xde && fr[5] == 0xad && fr[6] == 0xd0 && fr[7] == 0x0d);
 }
 
-bool flash_static(libusb_device_handle* handle, std::vector<uint8_t>& code, McuConfig mcu_config) {
-  // Determine sectors to erase
-  std::vector<int> apps_sectors_cumsum(mcu_config.sector_sizes.size() - 1);
-  std::partial_sum(mcu_config.sector_sizes.begin() + 1, mcu_config.sector_sizes.end(), apps_sectors_cumsum.begin());
+bool enter_bootstub(libusb_device_handle *handle) {
+  LOGI("Sending reset into bootstub (0xd1 wValue=1)");
+  int r = libusb_control_transfer(handle, REQ_OUT, 0xd1, 1, 0, nullptr, 0, USB_TIMEOUT_MS);
+  if (r < 0) {
+    LOGI("Bootstub reset returned %d (disconnect is expected on reset)", r);
+  }
+  return true;
+}
+
+bool read_panda_signature(libusb_device_handle *handle, std::vector<uint8_t> &sig_out) {
+  sig_out.assign(0x80, 0);
+  int r1 = libusb_control_transfer(handle, REQ_IN, 0xd3, 0, 0, sig_out.data(), 0x40, USB_TIMEOUT_MS);
+  int r2 = libusb_control_transfer(handle, REQ_IN, 0xd4, 0, 0, sig_out.data() + 0x40, 0x40, USB_TIMEOUT_MS);
+  if (r1 != 0x40 || r2 != 0x40) {
+    LOGE("Failed to read panda signature: r1=%d r2=%d", r1, r2);
+    return false;
+  }
+  return true;
+}
+
+std::string hex_prefix(const std::vector<uint8_t> &buf, size_t n = 16) {
+  static const char *hex = "0123456789abcdef";
+  size_t count = std::min(n, buf.size());
+  std::string out;
+  out.reserve(count * 2);
+  for (size_t i = 0; i < count; ++i) {
+    out.push_back(hex[buf[i] >> 4]);
+    out.push_back(hex[buf[i] & 0x0f]);
+  }
+  return out;
+}
+
+bool read_file_bytes(const std::string &path, std::vector<uint8_t> &out) {
+  std::ifstream in(path, std::ios::in | std::ios::binary);
+  if (!in.is_open()) {
+    LOGE("Cannot open firmware file: %s", path.c_str());
+    return false;
+  }
+  out.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  if (out.size() <= 0x80) {
+    LOGE("Firmware file too small (%zu bytes): %s", out.size(), path.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool flash_static(libusb_device_handle *handle, const std::vector<uint8_t> &code, const McuConfig &cfg) {
+  std::vector<int> apps_sectors_cumsum(cfg.sector_sizes.size() - 1);
+  std::partial_sum(cfg.sector_sizes.begin() + 1, cfg.sector_sizes.end(), apps_sectors_cumsum.begin());
 
   int last_sector = -1;
   for (size_t i = 0; i < apps_sectors_cumsum.size(); ++i) {
-    if (apps_sectors_cumsum[i] > code.size()) {
-      last_sector = i + 1;
+    if (static_cast<size_t>(apps_sectors_cumsum[i]) > code.size()) {
+      last_sector = static_cast<int>(i) + 1;
       break;
     }
   }
@@ -186,182 +149,182 @@ bool flash_static(libusb_device_handle* handle, std::vector<uint8_t>& code, McuC
     return false;
   }
   if (last_sector >= 7) {
-    LOGE("Binary too large! Risk of overwriting provisioning chunk.");
+    LOGE("Binary too large (last_sector=%d)! Refusing to overwrite provisioning chunk.", last_sector);
     return false;
   }
 
-  // Unlock flash
-  LOGI("flash: unlocking");
-  int r = libusb_control_transfer(
-      handle,
-      LIBUSB_ENDPOINT_OUT | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE,
-      0xb1, // bRequest
-      0, // wValue
-      0, // wIndex
-      nullptr, // Data buffer (not used here)
-      0, // Length of data buffer
-      0 // Timeout in milliseconds
-  );
+  LOGI("flash (%s): unlocking flash", cfg.mcu);
+  int r = libusb_control_transfer(handle, REQ_OUT, 0xb1, 0, 0, nullptr, 0, USB_TIMEOUT_MS);
   if (r < 0) {
-    LOGE("Failed to unlock flash: %d", r);
+    LOGE("Failed to unlock flash: %d (%s)", r, libusb_strerror((enum libusb_error)r));
     return false;
   }
 
-  // Erase sectors
-  LOGI("flash: erasing sectors 1 - %d", last_sector);
+  LOGI("flash (%s): erasing sectors 1..%d (%zu bytes)", cfg.mcu, last_sector, code.size());
   for (int i = 1; i <= last_sector; ++i) {
-    r = libusb_control_transfer(
-        handle,
-        LIBUSB_ENDPOINT_OUT | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE,
-        0xb2, // bRequest
-        i, // wValue (sector number)
-        0, // wIndex
-        nullptr, // Data buffer (not used here)
-        0, // Length of data buffer
-        0 // Timeout in milliseconds
-    );
+    r = libusb_control_transfer(handle, REQ_OUT, 0xb2, static_cast<uint16_t>(i), 0, nullptr, 0, 15000);
     if (r < 0) {
-      LOGE("Failed to erase sector %d: %d", i, r);
+      LOGE("Failed to erase sector %d: %d (%s)", i, r, libusb_strerror((enum libusb_error)r));
       return false;
     }
   }
 
-  // Flash over EP2
-  constexpr int STEP = 0x10;
-  LOGI("flash: flashing");
+  constexpr size_t STEP = 0x10;
+  LOGI("flash (%s): writing %zu bytes over EP2", cfg.mcu, code.size());
   for (size_t i = 0; i < code.size(); i += STEP) {
+    int chunk = static_cast<int>(std::min(STEP, code.size() - i));
+    int transferred = 0;
     r = libusb_bulk_transfer(
         handle,
-        2, // Endpoint 2
-        code.data() + i,
-        std::min(STEP, static_cast<int>(code.size() - i)),
-        nullptr, // Actual length transferred (not used here)
-        0 // Timeout in milliseconds
-    );
-    if (r < 0) {
-      LOGE("Failed to flash data at offset %lu: %d", i, r);
+        0x02,
+        const_cast<unsigned char *>(code.data() + i),
+        chunk,
+        &transferred,
+        USB_TIMEOUT_MS);
+    if (r < 0 || transferred != chunk) {
+      LOGE("Failed to flash at offset %zu: r=%d transferred=%d/%d (%s)",
+           i, r, transferred, chunk, libusb_strerror((enum libusb_error)r));
       return false;
     }
   }
 
-  // Reset
-  LOGI("flash: resetting");
-  r = libusb_control_transfer(
-      handle,
-      LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE,
-      0xd8, // bRequest
-      0, // wValue
-      0, // wIndex
-      nullptr, // Data buffer (not used here)
-      0, // Length of data buffer
-      15000 // Timeout in milliseconds (consider increasing for reset)
-  );
+  LOGI("flash (%s): resetting into app mode (0xd8)", cfg.mcu);
+  r = libusb_control_transfer(handle, REQ_OUT, 0xd8, 0, 0, nullptr, 0, USB_TIMEOUT_MS);
   if (r < 0) {
-    LOGI("Failed to reset device (%d) this was expected", r);
+    LOGI("Reset returned %d (disconnect is expected on reset)", r);
   }
-
   return true;
 }
 
-std::vector<uint8_t> firmware_signature(std::vector<uint8_t> &data) {
-  return std::vector<uint8_t>(data.end()-0x80, data.end());
-}
-
-std::vector<uint8_t> get_signature(libusb_device_handle* handle) {
-  std::vector<uint8_t> part_1(0x40);
-  std::vector<uint8_t> part_2(0x40);
-
-  // Read part 1 of the signature
-  int bytes_received = libusb_control_transfer(
-      handle,
-      LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE,
-      0xd3, // bRequest
-      0, // wValue
-      0, // wIndex
-      part_1.data(), // Data buffer
-      part_1.size(), // Length of data buffer
-      0 // Timeout in milliseconds
-  );
-  if (bytes_received != 0x40) {
-    LOGE("Failed to read part 1 of signature");
+int check_or_flash_panda_fd(int fd, const std::string &fw_dir) {
+  if (fd < 0) {
+    LOGE("Invalid USB fd=%d", fd);
+    return FLASH_ERROR;
   }
 
-  // Read part 2 of the signature
-  bytes_received = libusb_control_transfer(
-      handle,
-      LIBUSB_ENDPOINT_IN | LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_RECIPIENT_DEVICE,
-      0xd4, // bRequest
-      0, // wValue
-      0, // wIndex
-      part_2.data(), // Data buffer
-      part_2.size(), // Length of data buffer
-      0 // Timeout in milliseconds
-  );
-  if (bytes_received != 0x40) {
-    LOGE("Failed to read part 2 of signature");
+  libusb_context *ctx = nullptr;
+  libusb_device_handle *handle = nullptr;
+  bool claimed = false;
+  int result = FLASH_ERROR;
+
+  libusb_set_option(nullptr, LIBUSB_OPTION_NO_DEVICE_DISCOVERY, nullptr);
+  int err = libusb_init(&ctx);
+  if (err != 0 || ctx == nullptr) {
+    LOGE("libusb_init failed: %d", err);
+    return FLASH_ERROR;
   }
 
-  // Concatenate the two parts
-  part_1.insert(part_1.end(), part_2.begin(), part_2.end());
-  return part_1;
+  err = libusb_wrap_sys_device(ctx, static_cast<intptr_t>(fd), &handle);
+  if (err != 0 || handle == nullptr) {
+    LOGE("libusb_wrap_sys_device(fd=%d) failed: %d (%s)", fd, err, libusb_strerror((enum libusb_error)err));
+    goto cleanup;
+  }
+
+  {
+    libusb_device *dev = libusb_get_device(handle);
+    libusb_device_descriptor desc{};
+    libusb_get_device_descriptor(dev, &desc);
+    LOGI("check_or_flash fd=%d VID=0x%04x PID=0x%04x", fd, desc.idVendor, desc.idProduct);
+
+    if (libusb_kernel_driver_active(handle, 0) == 1) {
+      libusb_detach_kernel_driver(handle, 0);
+    }
+    int active_cfg = 0;
+    if (libusb_get_configuration(handle, &active_cfg) != 0 || active_cfg != 1) {
+      libusb_set_configuration(handle, 1);
+    }
+    err = libusb_claim_interface(handle, 0);
+    if (err != 0) {
+      LOGE("libusb_claim_interface(0) failed: %d (%s)", err, libusb_strerror((enum libusb_error)err));
+      goto cleanup;
+    }
+    claimed = true;
+
+    McuType mcu = get_mcu_type(handle);
+    if (mcu == McuType::UNKNOWN) {
+      goto cleanup;
+    }
+    const McuConfig &cfg = (mcu == McuType::H7) ? H7Config : F4Config;
+
+    std::string fw_path = fw_dir;
+    if (!fw_path.empty() && fw_path.back() != '/') {
+      fw_path.push_back('/');
+    }
+    fw_path += cfg.app_fn;
+
+    std::vector<uint8_t> fw_data;
+    if (!read_file_bytes(fw_path, fw_data)) {
+      goto cleanup;
+    }
+    std::vector<uint8_t> fw_sig(fw_data.end() - 0x80, fw_data.end());
+
+    const bool is_bootstub = (desc.idProduct == 0xddee) || flasher_present(handle);
+    if (is_bootstub) {
+      LOGI("Panda is in bootstub mode (%s); flashing %s (%zu bytes, sig=%s)",
+           cfg.mcu, fw_path.c_str(), fw_data.size(), hex_prefix(fw_sig).c_str());
+      if (!flasher_present(handle)) {
+        LOGE("Bootstub flasher not responding to 0xb0");
+        goto cleanup;
+      }
+      if (flash_static(handle, fw_data, cfg)) {
+        result = FLASH_COMPLETED;
+      }
+      goto cleanup;
+    }
+
+    std::vector<uint8_t> panda_sig;
+    if (!read_panda_signature(handle, panda_sig)) {
+      goto cleanup;
+    }
+
+    LOGI("Panda (%s) sig=%s expected=%s",
+         cfg.mcu, hex_prefix(panda_sig).c_str(), hex_prefix(fw_sig).c_str());
+
+    if (panda_sig == fw_sig) {
+      LOGI("Panda firmware is up to date");
+      result = FLASH_UP_TO_DATE;
+    } else {
+      LOGW("Panda firmware mismatch; rebooting into bootstub to flash %s", cfg.app_fn);
+      enter_bootstub(handle);
+      result = FLASH_ENTERED_BOOTSTUB;
+    }
+  }
+
+cleanup:
+  if (handle != nullptr) {
+    if (claimed) {
+      libusb_release_interface(handle, 0);
+    }
+    libusb_close(handle);
+  }
+  if (ctx != nullptr) {
+    libusb_exit(ctx);
+  }
+  return result;
 }
 
-void hex_dump(std::vector<uint8_t>& sig) {
-  static const char *hex = "0123456789abcdef";
-  char out[32+1] = {0};
-  char *p = out;
-  for (int i=0; i<16; ++i) {
-    *p++ = hex[sig[i] >> 4];
-    *p++ = hex[sig[i] & 0x0f];
-  }
-  LOGI("Hex: %s", out);
-}
+}  // namespace
 
 extern "C" {
 
-jint JNICALL Java_ai_flow_flowy_PythonRunner_run(JNIEnv *env, jobject obj, jint fd, jstring obj_path) {
-  JavaVM* jvm;
-  env->GetJavaVM(&jvm);
-  libusb_context *ctx;
-  libusb_device_handle *dev_handle = NULL;
-  libusb_set_option(ctx, LIBUSB_OPTION_ANDROID_JAVAVM, jvm, 0);
-  libusb_init(&ctx);
-
-  open_panda(ctx, &dev_handle);
-  McuConfig mcu_config = get_mcu_config(get_mcu_type(dev_handle));
-  std::string path = env->GetStringUTFChars(obj_path, NULL);
-  std::string fw_path = path + mcu_config.app_fn;
-
-  std::ifstream instream(fw_path, std::ios::in | std::ios::binary);
-  std::vector<uint8_t> data((std::istreambuf_iterator<char>(instream)), std::istreambuf_iterator<char>());
-
-  std::vector<uint8_t> panda_sig = get_signature(dev_handle);
-  std::vector<uint8_t> fw_sig = firmware_signature(data);
-
-  hex_dump(panda_sig);
-  hex_dump(fw_sig);
-
-  if (panda_sig == fw_sig) {
-    LOGI("Panda is up to date");
-  } else {
-    LOGW("Panda firmware mismatch");
-
-    reset(dev_handle, true);
-
-    libusb_close(dev_handle);
-    dev_handle = NULL;
-    libusb_exit(ctx);
-    ctx = NULL;
-    libusb_init(&ctx);
-
-    open_panda(ctx, &dev_handle);
-
-    flash_static(dev_handle, data, mcu_config);
+JNIEXPORT jint JNICALL Java_ai_flow_flowy_ServicePandad_nativeCheckOrFlashPanda(
+    JNIEnv *env, jclass /*clazz*/, jint fd, jstring obj_path) {
+  const char *cpath = env->GetStringUTFChars(obj_path, nullptr);
+  std::string fw_dir = cpath ? cpath : "";
+  if (cpath) {
+    env->ReleaseStringUTFChars(obj_path, cpath);
   }
-
-  libusb_close(dev_handle);
-  dev_handle = NULL;
-  libusb_exit(ctx);
-  return 0;
+  return check_or_flash_panda_fd(static_cast<int>(fd), fw_dir);
 }
+
+JNIEXPORT jint JNICALL Java_ai_flow_flowy_PythonRunner_run(
+    JNIEnv *env, jobject /*obj*/, jint fd, jstring obj_path) {
+  const char *cpath = env->GetStringUTFChars(obj_path, nullptr);
+  std::string fw_dir = cpath ? cpath : "";
+  if (cpath) {
+    env->ReleaseStringUTFChars(obj_path, cpath);
+  }
+  return check_or_flash_panda_fd(static_cast<int>(fd), fw_dir);
+}
+
 }

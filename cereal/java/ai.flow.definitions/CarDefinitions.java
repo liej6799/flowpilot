@@ -2575,7 +2575,7 @@ public final class CarDefinitions {
           case 26 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HONGQI;
           case 27 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.BODY;
           case 28 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HYUNDAI_CANFD;
-          case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.VOLKSWAGEN_MQB_EVO;
+          case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.WULING;
           default: return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel._NOT_IN_SCHEMA;
         }
       }
@@ -2871,7 +2871,7 @@ public final class CarDefinitions {
           case 26 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HONGQI;
           case 27 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.BODY;
           case 28 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HYUNDAI_CANFD;
-          case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.VOLKSWAGEN_MQB_EVO;
+          case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.WULING;
           default: return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel._NOT_IN_SCHEMA;
         }
       }
@@ -3190,7 +3190,7 @@ public final class CarDefinitions {
           case 26 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HONGQI;
           case 27 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.BODY;
           case 28 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HYUNDAI_CANFD;
-          case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.VOLKSWAGEN_MQB_EVO;
+          case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.WULING;
           default: return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel._NOT_IN_SCHEMA;
         }
       }
@@ -3375,7 +3375,7 @@ public final class CarDefinitions {
           case 26 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HONGQI;
           case 27 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.BODY;
           case 28 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HYUNDAI_CANFD;
-          case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.VOLKSWAGEN_MQB_EVO;
+          case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.WULING;
           default: return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel._NOT_IN_SCHEMA;
         }
       }
@@ -3582,7 +3582,7 @@ public final class CarDefinitions {
             case 26 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HONGQI;
             case 27 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.BODY;
             case 28 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HYUNDAI_CANFD;
-            case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.VOLKSWAGEN_MQB_EVO;
+            case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.WULING;
             default: return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel._NOT_IN_SCHEMA;
           }
         }
@@ -3649,7 +3649,7 @@ public final class CarDefinitions {
             case 26 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HONGQI;
             case 27 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.BODY;
             case 28 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.HYUNDAI_CANFD;
-            case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.VOLKSWAGEN_MQB_EVO;
+            case 29 : return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel.WULING;
             default: return ai.flow.definitions.CarDefinitions.CarParams.SafetyModel._NOT_IN_SCHEMA;
           }
         }
@@ -4603,7 +4603,7 @@ public final class CarDefinitions {
       HONGQI,
       BODY,
       HYUNDAI_CANFD,
-      VOLKSWAGEN_MQB_EVO,
+      WULING,
       _NOT_IN_SCHEMA,
     }
 
@@ -10727,7 +10727,7 @@ public static final org.capnproto.SegmentReader b_95551e5b1edaf451 =
    "\u00c5\u0000\u0000\u0000\u006a\u0000\u0000\u0000" +
    "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000" +
    "\u001d\u0000\u0000\u0000\u0000\u0000\u0000\u0000" +
-   "\u00c1\u0000\u0000\u0000\u008a\u0000\u0000\u0000" +
+   "\u00c1\u0000\u0000\u0000\u003a\u0000\u0000\u0000" +
    "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000" +
    "\u0073\u0069\u006c\u0065\u006e\u0074\u0000\u0000" +
    "\u0068\u006f\u006e\u0064\u0061\u004e\u0069\u0064" +
@@ -10776,9 +10776,7 @@ public static final org.capnproto.SegmentReader b_95551e5b1edaf451 =
    "\u0062\u006f\u0064\u0079\u0000\u0000\u0000\u0000" +
    "\u0068\u0079\u0075\u006e\u0064\u0061\u0069\u0043" +
    "\u0061\u006e\u0066\u0064\u0000\u0000\u0000\u0000" +
-   "\u0076\u006f\u006c\u006b\u0073\u0077\u0061\u0067" +
-   "\u0065\u006e\u004d\u0071\u0062\u0045\u0076\u006f" +
-   "\u0000\u0000\u0000\u0000\u0000\u0000\u0000\u0000" + "");
+   "\u0077\u0075\u006c\u0069\u006e\u0067\u0000\u0000" + "");
 public static final org.capnproto.SegmentReader b_d661512be2def77f =
    org.capnproto.GeneratedClassSupport.decodeRawBytes(
    "\u0000\u0000\u0000\u0000\u0005\u0000\u0006\u0000" +

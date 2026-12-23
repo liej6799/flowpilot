@@ -47,6 +47,9 @@ def launcher(proc: str, name: str) -> None:
   except Exception:
     # can't install the crash handler because sys.excepthook doesn't play nice
     # with threads, so catch it here.
+    import traceback
+    print(f"[launcher] {name} ({proc}) crashed:\n{traceback.format_exc()}", flush=True)
+    cloudlog.exception(f"child {proc} ({name}) crashed")
     sentry.capture_exception()
     raise
 
@@ -84,6 +87,16 @@ class ManagerProcess(ABC):
   last_start_time = 0.0
   next_restart_time = 0.0
 
+  # Android/service-level hang detection via cereal message heartbeats
+  heartbeat_service: Optional[str] = None
+  hang_timeout_s: Optional[float] = None
+  startup_grace_s: float = 20.0
+  require_services: tuple = ()
+  require_params: tuple = ()
+  heartbeat_seen = False
+  last_heartbeat_time = 0.0
+  last_sm_rcv_time = 0.0
+
   @abstractmethod
   def prepare(self) -> None:
     pass
@@ -117,6 +130,20 @@ class ManagerProcess(ABC):
     else:
       self.watchdog_seen = True
 
+  def _schedule_backoff(self, reason: str) -> None:
+    now = time.monotonic()
+    uptime = now - self.last_start_time
+    if uptime >= 60.0:
+      self.restart_count = 1
+    else:
+      self.restart_count += 1
+
+    delay = min(2 ** min(self.restart_count - 1, 4), 15)
+    self.next_restart_time = now + delay
+    msg = f"[manager] {self.name} {reason} (uptime={uptime:.1f}s); restarting in {delay}s"
+    print(msg, flush=True)
+    cloudlog.warning(msg)
+
   def check_auto_restart(self) -> None:
     if not self.auto_restart or self.proc is None or self.shutting_down:
       return
@@ -125,16 +152,52 @@ class ManagerProcess(ABC):
       ret = self.proc.exitcode
       self.proc.join(timeout=0.1)
       self.proc = None
+      self._schedule_backoff(f"exited unexpectedly (code={ret})")
 
-      uptime = time.monotonic() - self.last_start_time
-      if uptime >= 60.0:
-        self.restart_count = 1
-      else:
-        self.restart_count += 1
+  def check_hang(self, sm, params) -> None:
+    if (
+      not self.auto_restart
+      or self.heartbeat_service is None
+      or self.hang_timeout_s is None
+      or self.proc is None
+      or self.shutting_down
+      or not self.proc.is_alive()
+      or sm is None
+    ):
+      return
 
-      delay = min(2 ** min(self.restart_count - 1, 4), 15)
-      self.next_restart_time = time.monotonic() + delay
-      cloudlog.warning(f"{self.name} exited unexpectedly (code={ret}, uptime={uptime:.1f}s); restarting in {delay}s")
+    now = time.monotonic()
+    svc = self.heartbeat_service
+    rcv_t = sm.rcv_time.get(svc, 0.0)
+    if rcv_t > self.last_sm_rcv_time:
+      self.last_sm_rcv_time = rcv_t
+      self.last_heartbeat_time = now
+      self.heartbeat_seen = True
+      return
+
+    # Don't flag as hung if upstream prerequisites aren't active yet
+    if params is not None:
+      for k in self.require_params:
+        if params.get(k) is None:
+          self.last_heartbeat_time = now
+          return
+    for req_svc in self.require_services:
+      req_t = sm.rcv_time.get(req_svc, 0.0)
+      if req_t <= 0.0 or (now - req_t) > 5.0:
+        self.last_heartbeat_time = now
+        return
+
+    ref_t = max(self.last_heartbeat_time, self.last_start_time)
+    limit = self.hang_timeout_s if self.heartbeat_seen else self.startup_grace_s
+    elapsed = now - ref_t
+    if elapsed > limit:
+      reason = f"hung (no '{svc}' for {elapsed:.1f}s, limit={limit:.0f}s)"
+      cloudlog.error(f"{self.name} {reason}; killing with SIGKILL")
+      print(f"[manager] {self.name} {reason}; force-restarting", flush=True)
+      prev_restarts = self.restart_count
+      self.stop(sig=signal.SIGKILL, block=True)
+      self.restart_count = prev_restarts
+      self._schedule_backoff(reason)
 
   def stop(self, retry: bool = True, block: bool = True, sig: Optional[signal.Signals] = None) -> Optional[int]:
     self.restart_count = 0
@@ -233,7 +296,9 @@ class NativeProcess(ManagerProcess):
 
 
 class PythonProcess(ManagerProcess):
-  def __init__(self, name, module, should_run, enabled=True, sigkill=False, watchdog_max_dt=None, auto_restart=False):
+  def __init__(self, name, module, should_run, enabled=True, sigkill=False, watchdog_max_dt=None,
+               auto_restart=False, heartbeat_service=None, hang_timeout_s=None, startup_grace_s=20.0,
+               require_services=(), require_params=()):
     self.name = name
     self.module = module
     self.should_run = should_run
@@ -241,6 +306,11 @@ class PythonProcess(ManagerProcess):
     self.sigkill = sigkill
     self.watchdog_max_dt = watchdog_max_dt
     self.auto_restart = auto_restart
+    self.heartbeat_service = heartbeat_service
+    self.hang_timeout_s = hang_timeout_s
+    self.startup_grace_s = startup_grace_s
+    self.require_services = require_services
+    self.require_params = require_params
     self.launcher = launcher
 
   def prepare(self) -> None:
@@ -262,7 +332,10 @@ class PythonProcess(ManagerProcess):
     cloudlog.info(f"starting python {self.module}")
     self.proc = Process(name=self.name, target=self.launcher, args=(self.module, self.name))
     self.proc.start()
-    self.last_start_time = time.monotonic()
+    now = time.monotonic()
+    self.last_start_time = now
+    self.last_heartbeat_time = now
+    self.heartbeat_seen = False
     self.watchdog_seen = False
     self.shutting_down = False
 
@@ -314,7 +387,7 @@ class DaemonProcess(ManagerProcess):
 
 
 def ensure_running(procs: ValuesView[ManagerProcess], started: bool, params=None, CP: car.CarParams=None,
-                   not_run: Optional[List[str]]=None) -> List[ManagerProcess]:
+                   not_run: Optional[List[str]]=None, sm=None) -> List[ManagerProcess]:
   if not_run is None:
     not_run = []
 
@@ -322,6 +395,7 @@ def ensure_running(procs: ValuesView[ManagerProcess], started: bool, params=None
   for p in procs:
     if p.enabled and p.name not in not_run and p.should_run(started, params, CP):
       p.check_auto_restart()
+      p.check_hang(sm, params)
       running.append(p)
     else:
       p.stop(block=False)

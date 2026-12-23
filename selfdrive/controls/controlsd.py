@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import gc
 import os
 import math
 import time
@@ -90,14 +91,17 @@ class Controls:
     self.sm = sm
     if self.sm is None:
       ignore = ['testJoystick']
+      ignore_freq = ['radarState', 'testJoystick']
       if SIMULATION:
         ignore += ['driverCameraState', 'managerState']
       if ANDROID:
-        ignore += ['driverMonitoringState', 'liveLocationKalman', 'liveParameters', 'liveTorqueParameters']
+        android_ignored = ['driverMonitoringState', 'liveLocationKalman', 'liveParameters', 'liveTorqueParameters']
+        ignore += android_ignored
+        ignore_freq += android_ignored
       self.sm = messaging.SubMaster(['deviceState', 'pandaStates', 'peripheralState', 'modelV2', 'liveCalibration',
                                      'driverMonitoringState', 'longitudinalPlan', 'lateralPlan', 'liveLocationKalman',
                                      'managerState', 'liveParameters', 'radarState', 'liveTorqueParameters', 'testJoystick'] + self.camera_packets,
-                                    ignore_alive=ignore, ignore_avg_freq=['radarState', 'testJoystick'])
+                                    ignore_alive=ignore, ignore_avg_freq=ignore_freq)
 
     if CI is None:
       # wait for one pandaState and one CAN packet
@@ -922,6 +926,10 @@ class Controls:
     self.prof.checkpoint("Sent")
 
     self.CS_prev = CS
+
+    # Keep RSS flat over long Android drives since config_realtime_process() calls gc.disable()
+    if ANDROID and self.sm.frame % 1000 == 0:
+      gc.collect(0)
 
   def controlsd_thread(self):
     while True:

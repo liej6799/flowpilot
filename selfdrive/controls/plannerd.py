@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import gc
 import os
 import numpy as np
 from cereal import car
@@ -56,6 +57,8 @@ def plannerd_thread(sm=None, pm=None):
   if pm is None:
     pm = messaging.PubMaster(['longitudinalPlan', 'lateralPlan', 'uiPlan'])
 
+  android = "ANDROID_DATA" in os.environ
+  frame = 0
   while True:
     sm.update()
 
@@ -66,6 +69,9 @@ def plannerd_thread(sm=None, pm=None):
       longitudinal_planner.publish(sm, pm)
       if not is_old_model:
         publish_ui_plan(sm, pm, lateral_planner, longitudinal_planner)
+      frame += 1
+      if android and frame % 200 == 0:
+        gc.collect(0)
 
 def main(sm=None, pm=None):
   plannerd_thread(sm, pm)

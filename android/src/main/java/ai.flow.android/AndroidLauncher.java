@@ -149,13 +149,16 @@ public class AndroidLauncher extends QtActivity {
         Window activity = getWindow();
         HardwareManager androidHardwareManager = new AndroidHardwareManager(activity);
         androidHardwareManager.enableScreenWakeLock(true);
-        activity.setSustainedPerformanceMode(true);
+        // Do NOT enable setSustainedPerformanceMode(true): on Snapdragon 7s Gen 2 / HyperOS
+        // it hard-caps BIG Cortex-A78 cores at 1.34 GHz (56% of 2.40 GHz) even when cool.
         activity.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        WindowManager.LayoutParams lp = activity.getAttributes();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            WindowManager.LayoutParams lp = activity.getAttributes();
             lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-            activity.setAttributes(lp);
         }
+        // Cap 120 Hz panels to 60 Hz to cut display + GPU heat while keeping 20 Hz camera/UI smooth.
+        lp.preferredRefreshRate = 60.0f;
+        activity.setAttributes(lp);
         applyFullscreenFlags();
 
         params = ParamsInterface.getInstance();

@@ -42,14 +42,25 @@ ThermalBand = namedtuple("ThermalBand", ['min_temp', 'max_temp'])
 HardwareState = namedtuple("HardwareState", ['network_type', 'network_info', 'network_strength', 'network_stats',
                                              'network_metered', 'nvme_temps', 'modem_temps'])
 
+ANDROID = "ANDROID_DATA" in os.environ
+
 # List of thermal bands. We will stay within this region as long as we are within the bounds.
 # When exiting the bounds, we'll jump to the lower or higher band. Bands are ordered in the dict.
-THERMAL_BANDS = OrderedDict({
-  ThermalStatus.green: ThermalBand(None, 80.0),
-  ThermalStatus.yellow: ThermalBand(75.0, 96.0),
-  ThermalStatus.red: ThermalBand(88.0, 107.),
-  ThermalStatus.danger: ThermalBand(94.0, None),
-})
+if ANDROID:
+  # Fanless smartphones thermally throttle well below comma 3's 96C fan-cooled limit
+  THERMAL_BANDS = OrderedDict({
+    ThermalStatus.green: ThermalBand(None, 65.0),
+    ThermalStatus.yellow: ThermalBand(60.0, 78.0),
+    ThermalStatus.red: ThermalBand(73.0, 88.0),
+    ThermalStatus.danger: ThermalBand(83.0, None),
+  })
+else:
+  THERMAL_BANDS = OrderedDict({
+    ThermalStatus.green: ThermalBand(None, 80.0),
+    ThermalStatus.yellow: ThermalBand(75.0, 96.0),
+    ThermalStatus.red: ThermalBand(88.0, 107.),
+    ThermalStatus.danger: ThermalBand(94.0, None),
+  })
 
 # Override to highest thermal band when offroad and above this temp
 OFFROAD_DANGER_TEMP = 75 if TICI else 70.0
@@ -87,13 +98,28 @@ def read_tz(x):
     return 0
 
 
+def _read_tz_c(zone, scale):
+  raw = read_tz(zone)
+  if raw <= 0:
+    return 0.0
+  if ANDROID:
+    if raw > 1000:
+      return raw / 1000.0
+    if raw > 200:
+      return raw / 10.0
+    return float(raw)
+  return raw / scale
+
+
 def read_thermal(thermal_config):
   dat = messaging.new_message('deviceState')
-  dat.deviceState.cpuTempC = [read_tz(z) / thermal_config.cpu[1] for z in thermal_config.cpu[0]]
-  dat.deviceState.gpuTempC = [read_tz(z) / thermal_config.gpu[1] for z in thermal_config.gpu[0]]
-  dat.deviceState.memoryTempC = read_tz(thermal_config.mem[0]) / thermal_config.mem[1]
-  dat.deviceState.ambientTempC = read_tz(thermal_config.ambient[0]) / thermal_config.ambient[1]
-  dat.deviceState.pmicTempC = [read_tz(z) / thermal_config.pmic[1] for z in thermal_config.pmic[0]]
+  dat.deviceState.cpuTempC = [_read_tz_c(z, thermal_config.cpu[1]) for z in thermal_config.cpu[0]]
+  dat.deviceState.gpuTempC = [_read_tz_c(z, thermal_config.gpu[1]) for z in thermal_config.gpu[0]]
+  dat.deviceState.memoryTempC = _read_tz_c(thermal_config.mem[0], thermal_config.mem[1])
+  dat.deviceState.ambientTempC = _read_tz_c(thermal_config.ambient[0], thermal_config.ambient[1])
+  dat.deviceState.pmicTempC = [_read_tz_c(z, thermal_config.pmic[1]) for z in thermal_config.pmic[0]]
+  if ANDROID and thermal_config.bat[0] is not None:
+    dat.deviceState.batteryTempCDEPRECATED = _read_tz_c(thermal_config.bat[0], thermal_config.bat[1])
   return dat
 
 
@@ -305,6 +331,18 @@ def thermald_thread(end_event, hw_queue) -> None:
       elif current_band.max_temp is not None and all_comp_temp > current_band.max_temp:
         thermal_status = list(THERMAL_BANDS.keys())[band_idx + 1]
 
+    # Also escalate thermal status if Android battery cell overheats (45C warm, 50C red, 55C danger)
+    bat_status = ThermalStatus.green
+    if ANDROID and msg.deviceState.batteryTempCDEPRECATED > 0:
+      bat_c = msg.deviceState.batteryTempCDEPRECATED
+      if bat_c >= 55.0:
+        bat_status = ThermalStatus.danger
+      elif bat_c >= 50.0:
+        bat_status = ThermalStatus.red
+      elif bat_c >= 45.0:
+        bat_status = ThermalStatus.yellow
+    effective_thermal_status = max(thermal_status, bat_status)
+
     # **** starting logic ****
 
     # Ensure date/time are valid
@@ -324,10 +362,10 @@ def thermald_thread(end_event, hw_queue) -> None:
     startup_conditions["not_taking_snapshot"] = not params.get_bool("IsTakingSnapshot")
 
     # must be at an engageable thermal band to go onroad
-    startup_conditions["device_temp_engageable"] = thermal_status < ThermalStatus.red
+    startup_conditions["device_temp_engageable"] = effective_thermal_status < ThermalStatus.red
 
     # if the temperature enters the danger zone, go offroad to cool down
-    onroad_conditions["device_temp_good"] = thermal_status < ThermalStatus.danger
+    onroad_conditions["device_temp_good"] = effective_thermal_status < ThermalStatus.danger
     extra_text = f"{offroad_comp_temp:.1f}C"
     show_alert = (not onroad_conditions["device_temp_good"] or not startup_conditions["device_temp_engageable"]) and onroad_conditions["ignition"]
     set_offroad_alert_if_changed("Offroad_TemperatureTooHigh", show_alert, extra_text=extra_text)
@@ -425,7 +463,7 @@ def thermald_thread(end_event, hw_queue) -> None:
     if last_ping is not None:
       msg.deviceState.lastAthenaPingTime = int(last_ping)
 
-    msg.deviceState.thermalStatus = thermal_status
+    msg.deviceState.thermalStatus = effective_thermal_status
     pm.send("deviceState", msg)
 
     # Log to statsd

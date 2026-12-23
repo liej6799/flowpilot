@@ -230,36 +230,48 @@ float android_modeld_eval_planes(
   const int uv_width = width / 2;
   const int uv_height = height / 2;
 
-  uint8_t *dst_y = ctx.i420_scratch.data();
-  uint8_t *dst_u = dst_y + y_size;
-  uint8_t *dst_v = dst_u + uv_size;
+  // Fast path: camera_ndk.cc already packs tightly-contiguous I420; skip redundant 1.38 MB CPU copy
+  const bool contiguous_i420 =
+      (y_row_stride == width) &&
+      (uv_pixel_stride == 1) &&
+      (uv_row_stride == uv_width) &&
+      (u == y + y_size) &&
+      (v == u + uv_size);
 
-  if (y_row_stride == width) {
-    std::memcpy(dst_y, y, y_size);
-  } else {
-    for (int r = 0; r < height; r++) {
-      std::memcpy(dst_y + (size_t)r * width, y + (size_t)r * y_row_stride, width);
-    }
-  }
+  const uint8_t *upload_ptr = y;
+  if (!contiguous_i420) {
+    uint8_t *dst_y = ctx.i420_scratch.data();
+    uint8_t *dst_u = dst_y + y_size;
+    uint8_t *dst_v = dst_u + uv_size;
 
-  if (uv_pixel_stride == 1 && uv_row_stride == uv_width) {
-    std::memcpy(dst_u, u, uv_size);
-    std::memcpy(dst_v, v, uv_size);
-  } else {
-    for (int r = 0; r < uv_height; r++) {
-      const uint8_t *su = u + (size_t)r * uv_row_stride;
-      const uint8_t *sv = v + (size_t)r * uv_row_stride;
-      uint8_t *du = dst_u + (size_t)r * uv_width;
-      uint8_t *dv = dst_v + (size_t)r * uv_width;
-      for (int c = 0; c < uv_width; c++) {
-        const size_t idx = (size_t)c * (size_t)uv_pixel_stride;
-        du[c] = su[idx];
-        dv[c] = sv[idx];
+    if (y_row_stride == width) {
+      std::memcpy(dst_y, y, y_size);
+    } else {
+      for (int r = 0; r < height; r++) {
+        std::memcpy(dst_y + (size_t)r * width, y + (size_t)r * y_row_stride, width);
       }
     }
+
+    if (uv_pixel_stride == 1 && uv_row_stride == uv_width) {
+      std::memcpy(dst_u, u, uv_size);
+      std::memcpy(dst_v, v, uv_size);
+    } else {
+      for (int r = 0; r < uv_height; r++) {
+        const uint8_t *su = u + (size_t)r * uv_row_stride;
+        const uint8_t *sv = v + (size_t)r * uv_row_stride;
+        uint8_t *du = dst_u + (size_t)r * uv_width;
+        uint8_t *dv = dst_v + (size_t)r * uv_width;
+        for (int c = 0; c < uv_width; c++) {
+          const size_t idx = (size_t)c * (size_t)uv_pixel_stride;
+          du[c] = su[idx];
+          dv[c] = sv[idx];
+        }
+      }
+    }
+    upload_ptr = dst_y;
   }
 
-  CL_CHECK(clEnqueueWriteBuffer(ctx.queue, ctx.yuv_cl, CL_TRUE, 0, yuv_bytes, dst_y, 0, nullptr, nullptr));
+  CL_CHECK(clEnqueueWriteBuffer(ctx.queue, ctx.yuv_cl, CL_TRUE, 0, yuv_bytes, upload_ptr, 0, nullptr, nullptr));
 
   ctx.sm->update(0);
   if (ctx.sm->updated("lateralPlan")) {

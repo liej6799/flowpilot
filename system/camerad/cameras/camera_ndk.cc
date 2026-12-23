@@ -19,10 +19,14 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <mutex>
+#include <sched.h>
 #include <string>
+#include <sys/resource.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 #ifdef __ARM_NEON
 #include <arm_neon.h>
@@ -338,7 +342,43 @@ private:
     pending_frame_.ready = false;
   }
 
+  void pin_current_thread_to_big_cores() {
+    long ncpus = sysconf(_SC_NPROCESSORS_CONF);
+    if (ncpus <= 1 || ncpus > CPU_SETSIZE) {
+      return;
+    }
+    std::vector<long> max_freqs(ncpus, 0);
+    long min_freq = LONG_MAX;
+    long max_freq = 0;
+    for (long i = 0; i < ncpus; i++) {
+      std::string path = "/sys/devices/system/cpu/cpu" + std::to_string(i) + "/cpufreq/cpuinfo_max_freq";
+      std::ifstream f(path);
+      long val = 0;
+      if (f >> val && val > 0) {
+        max_freqs[i] = val;
+        if (val < min_freq) min_freq = val;
+        if (val > max_freq) max_freq = val;
+      }
+    }
+    if (max_freq > min_freq && min_freq > 0) {
+      cpu_set_t set;
+      CPU_ZERO(&set);
+      int count = 0;
+      for (long i = 0; i < ncpus; i++) {
+        if (max_freqs[i] > min_freq) {
+          CPU_SET((int)i, &set);
+          count++;
+        }
+      }
+      if (count > 0 && sched_setaffinity(0, sizeof(set), &set) == 0) {
+        ALOGI("Pinned model_worker thread to %d BIG cores (max_freq=%ld kHz)", count, max_freq);
+      }
+    }
+    setpriority(PRIO_PROCESS, 0, -4);
+  }
+
   void model_worker_loop() {
+    pin_current_thread_to_big_cores();
     std::vector<uint8_t> work_i420;
     double fps_t0_ms = millis_since_boot();
     int eval_count = 0;

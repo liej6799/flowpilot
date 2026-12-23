@@ -86,13 +86,21 @@ ModelOutput* model_eval_frame(ModelState* s, VisionBuf* buf, VisionBuf* wbuf,
   s->traffic_convention[rhd_idx] = 1.0;
   s->traffic_convention[1-rhd_idx] = 0.0;
 
-  // if getInputBuf is not NULL, net_input_buf will be
-  auto net_input_buf = s->frame->prepare(buf->buf_cl, buf->width, buf->height, transform, static_cast<cl_mem*>(s->m->getInputBuf()));
+  // Queue both OpenCL transforms before waiting so GPU pipelines main + wide back-to-back
+  cl_mem *main_out = static_cast<cl_mem*>(s->m->getInputBuf());
+  cl_mem *extra_out = (wbuf != nullptr) ? static_cast<cl_mem*>(s->m->getExtraBuf()) : nullptr;
+
+  s->frame->prepare_queue(buf->buf_cl, buf->width, buf->height, transform, main_out);
+  if (wbuf != nullptr) {
+    s->wide_frame->prepare_queue(wbuf->buf_cl, wbuf->width, wbuf->height, transform_wide, extra_out);
+  }
+
+  auto net_input_buf = s->frame->prepare_finish(main_out);
   s->m->addImage(net_input_buf, s->frame->buf_size);
   LOGT("Image added");
 
   if (wbuf != nullptr) {
-    auto net_extra_buf = s->wide_frame->prepare(wbuf->buf_cl, wbuf->width, wbuf->height, transform_wide, static_cast<cl_mem*>(s->m->getExtraBuf()));
+    auto net_extra_buf = s->wide_frame->prepare_finish(extra_out);
     s->m->addExtra(net_extra_buf, s->wide_frame->buf_size);
     LOGT("Extra image added");
   }

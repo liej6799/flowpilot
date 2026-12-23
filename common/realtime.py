@@ -31,21 +31,79 @@ class Priority:
   CTRL_HIGH = 53
 
 
+ANDROID = "ANDROID_DATA" in os.environ
+
+
+def _detect_android_core_clusters():
+  if not ANDROID:
+    return [], []
+  freqs = {}
+  ncpus = os.cpu_count() or 0
+  for i in range(ncpus):
+    try:
+      with open(f"/sys/devices/system/cpu/cpu{i}/cpufreq/cpuinfo_max_freq") as f:
+        val = int(f.read().strip())
+      if val > 0:
+        freqs[i] = val
+    except OSError:
+      pass
+  if not freqs:
+    return [], []
+  min_f = min(freqs.values())
+  max_f = max(freqs.values())
+  if max_f <= min_f:
+    return [], []
+  big = [c for c, f in freqs.items() if f > min_f]
+  little = [c for c, f in freqs.items() if f == min_f]
+  return big, little
+
+
+ANDROID_BIG_CORES, ANDROID_LITTLE_CORES = _detect_android_core_clusters()
+
+
 def set_realtime_priority(level: int) -> None:
   if not PC:
     os.sched_setscheduler(0, os.SCHED_FIFO, os.sched_param(level))  # pylint: disable=no-member
+  elif ANDROID:
+    try:
+      os.nice(-10)
+    except OSError:
+      pass
 
 
 def set_core_affinity(cores: List[int]) -> None:
   if not PC:
     os.sched_setaffinity(0, cores)  # pylint: disable=no-member
+  elif ANDROID and cores:
+    try:
+      os.sched_setaffinity(0, cores)  # pylint: disable=no-member
+    except OSError:
+      pass
+
+
+def set_android_background_affinity() -> None:
+  if not ANDROID:
+    return
+  if ANDROID_LITTLE_CORES:
+    try:
+      os.sched_setaffinity(0, ANDROID_LITTLE_CORES)  # pylint: disable=no-member
+    except OSError:
+      pass
+  try:
+    os.nice(10)
+  except OSError:
+    pass
 
 
 def config_realtime_process(cores: Union[int, List[int]], priority: int) -> None:
   gc.disable()
   set_realtime_priority(priority)
-  c = cores if isinstance(cores, list) else [cores, ]
-  set_core_affinity(c)
+  if ANDROID:
+    if ANDROID_BIG_CORES:
+      set_core_affinity(ANDROID_BIG_CORES)
+  else:
+    c = cores if isinstance(cores, list) else [cores, ]
+    set_core_affinity(c)
 
 
 class Ratekeeper:

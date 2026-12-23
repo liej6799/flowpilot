@@ -19,7 +19,10 @@ import cereal.messaging as messaging
 import openpilot.selfdrive.sentry as sentry
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
+from openpilot.common.realtime import set_android_background_affinity
 from openpilot.common.swaglog import cloudlog
+
+ANDROID_BG_PROCS = {"thermald", "deleter", "logmessaged", "keyvald", "torqued", "calibrationd"}
 
 WATCHDOG_FN = "/dev/shm/wd_"
 ENABLE_WATCHDOG = os.getenv("NO_WATCHDOG") is None
@@ -39,6 +42,10 @@ def launcher(proc: str, name: str) -> None:
     # add daemon name tag to logs
     cloudlog.bind(daemon=name)
     sentry.set_tag("daemon", name)
+
+    # Pin non-realtime background daemons to LITTLE cores on Android
+    if name in ANDROID_BG_PROCS:
+      set_android_background_affinity()
 
     # exec the process
     mod.main()

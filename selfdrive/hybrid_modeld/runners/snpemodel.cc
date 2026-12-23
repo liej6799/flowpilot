@@ -110,7 +110,7 @@ SNPEModel::SNPEModel(const char *path, float *loutput, size_t loutput_size, int 
                       .setRuntimeProcessorOrder(runtimeList)
                       .setInitCacheMode(true)
                       .setUseUserSuppliedBuffers(true)
-                      .setPerformanceProfile(zdl::DlSystem::PerformanceProfile_t::SUSTAINED_HIGH_PERFORMANCE)
+                      .setPerformanceProfile(zdl::DlSystem::PerformanceProfile_t::BALANCED)
                       .build();
   };
 

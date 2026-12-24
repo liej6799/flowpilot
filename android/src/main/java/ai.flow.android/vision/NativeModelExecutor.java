@@ -10,17 +10,17 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 
+import ai.flow.common.transformations.Camera;
+import ai.flow.definitions.Definitions;
+import ai.flow.modeld.ModelExecutor;
+
 /**
  * Thin Android bridge that extracts supercombo.dlc + OpenCL kernels and manages the
  * lifecycle of LegacyPilot's C++ hybrid_modeld (libhybrid_modeld.so).
  * Frame delivery runs directly in C++ from NDK Camera2 (libcamerad.so) to libhybrid_modeld.so.
  */
-public class NativeModelExecutor {
+public class NativeModelExecutor extends ModelExecutor {
     private static final String TAG = "NativeModelExecutor";
-    private static final float DEFAULT_FOCAL_X = 930f;
-    private static final float DEFAULT_FOCAL_Y = 930f;
-    private static final float DEFAULT_CENTER_X = 640f;
-    private static final float DEFAULT_CENTER_Y = 360f;
 
     private static final String[] MODEL_ASSETS = {
             "hybrid_modeld/models/supercombo.dlc",
@@ -39,6 +39,7 @@ public class NativeModelExecutor {
 
     public NativeModelExecutor(Application app) {
         this.app = app;
+        instance = this;
     }
 
     private void extractAssetIfNeeded(AssetManager assets, String assetPath, File dst) throws IOException {
@@ -80,6 +81,7 @@ public class NativeModelExecutor {
         }
     }
 
+    @Override
     public void init() {
         if (initialized) return;
 
@@ -99,32 +101,49 @@ public class NativeModelExecutor {
 
         boolean ok = nativeInit(
                 modelRoot.getAbsolutePath(),
-                DEFAULT_FOCAL_X,
-                DEFAULT_FOCAL_Y,
-                DEFAULT_CENTER_X,
-                DEFAULT_CENTER_Y);
+                Camera.FocalX,
+                Camera.FocalY,
+                Camera.CenterX,
+                Camera.CenterY);
         if (!ok) {
             throw new RuntimeException("nativeInit failed for C++ hybrid_modeld");
         }
         initialized = true;
     }
 
+    @Override
+    public void ExecuteModel(Definitions.FrameData.Reader wideData,
+                             Definitions.FrameBuffer.Reader wideBuf,
+                             long processStartTimestamp) {
+        // Unused: NDK Camera2 (libcamerad.so) dispatches YUV planes directly to C++ hybrid_modeld.
+    }
+
+    @Override
+    public long getIterationRate() {
+        return ModelExecutor.AvgIterationTime;
+    }
+
+    @Override
     public boolean isRunning() {
         return !stopped;
     }
 
+    @Override
     public boolean isInitialized() {
         return initialized;
     }
 
+    @Override
     public void start() {
         stopped = false;
     }
 
+    @Override
     public void stop() {
         stopped = true;
     }
 
+    @Override
     public void dispose() {
         stopped = true;
         if (initialized) {

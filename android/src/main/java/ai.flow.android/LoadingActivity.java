@@ -1,13 +1,18 @@
 package ai.flow.android;
 
 import ai.flow.R;
+import ai.flow.common.ParamsInterface;
 import ai.flow.openpilot.ServiceManager;
 
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.StrictMode;
+import android.provider.Settings;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.ImageView;
@@ -18,9 +23,16 @@ import androidx.core.content.ContextCompat;
 
 import com.bumptech.glide.Glide;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+
+import ai.flow.flowy.PythonRunner;
+
+import static android.os.Build.VERSION.SDK_INT;
+
+import org.kivy.android.PythonUtil;
 
 public class LoadingActivity extends AppCompatActivity {
 
@@ -89,7 +101,7 @@ public class LoadingActivity extends AppCompatActivity {
                 ServiceManager.start(getApplication().getApplicationContext(), "");
 
                 try {
-                    AndroidParams params = new AndroidParams(getApplicationContext());
+                    ParamsInterface params = ParamsInterface.getInstance();
                     params.blockTillExists("F3");
                 } catch (InterruptedException ignored) {}
                 bootComplete = true;

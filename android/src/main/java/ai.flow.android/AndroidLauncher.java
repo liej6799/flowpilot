@@ -42,6 +42,22 @@ public class AndroidLauncher extends QtActivity {
     private volatile boolean running = true;
     private Thread servicesThread;
 
+    private static native void setSensordRunning(boolean onroad);
+    private static AndroidLauncher sensorOwner;
+
+    // An old activity may finish shutting down after its replacement starts.
+    private void updateSensord(boolean onroad) {
+        synchronized (AndroidLauncher.class) {
+            if (onroad && running) {
+                setSensordRunning(true);
+                sensorOwner = this;
+            } else if (sensorOwner == this) {
+                setSensordRunning(false);
+                sensorOwner = null;
+            }
+        }
+    }
+
     private static void extractAssetTree(AssetManager assets, String assetPath, File dst) throws IOException {
         String[] children = assets.list(assetPath);
         if (children != null && children.length > 0) {
@@ -168,10 +184,12 @@ public class AndroidLauncher extends QtActivity {
 
                 ServicePandad.start(appContext);
 
+                System.loadLibrary("sensord");
                 boolean cameraRunning = false;
                 boolean modelRunning = false;
                 while (running) {
                     boolean isOnroad = params.existsAndCompare("IsOnroad", true);
+                    updateSensord(isOnroad);
                     boolean isDriverView = params.existsAndCompare("IsDriverViewEnabled", true);
                     boolean needCamera = isOnroad || isDriverView;
 
@@ -201,6 +219,8 @@ public class AndroidLauncher extends QtActivity {
             } catch (InterruptedException ignored) {
             } catch (Throwable t) {
                 Log.e(TAG, "Error in Flowpilot native services loop", t);
+            } finally {
+                updateSensord(false);
             }
         }, "FlowpilotServices");
         servicesThread.start();
@@ -237,6 +257,7 @@ public class AndroidLauncher extends QtActivity {
     @Override
     protected void onDestroy() {
         running = false;
+        updateSensord(false);
         if (cameraHandler != null) {
             try {
                 cameraHandler.dispose();

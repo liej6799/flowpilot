@@ -1,0 +1,26 @@
+Import('env', 'cereal', 'messaging', 'common')
+
+if 'android' in str(env['CC']):
+  senv = env.Clone()
+  # ASensorManager_getInstanceForPackage requires API 26. The APK requires API 30.
+  senv.Replace(CXX=env['CXX'].replace('android24', 'android30'))
+  senv.Append(LINKFLAGS=['-Wl,-soname,libsensord.so'])
+
+  # Keep the pinned LegacyPilot reader unchanged. Record the original timestamp
+  # before the reader combines independent sensor samples into one snapshot.
+  def adapt_reader(target, source, env):
+    text = source[0].get_text_contents()
+    for old, new in [
+      ('"com.legacypilot.nativeapp"', '"ai.flow.android"'),
+      ('for (ssize_t i = 0; i < n; ++i) {', 'for (ssize_t i = 0; i < n; ++i) {\n        bus.imu_sensor.observe(events[i]);'),
+    ]:
+      if text.count(old) != 1:
+        raise ValueError('Unexpected LegacyPilot reader: ' + old)
+      text = text.replace(old, new)
+    with open(str(target[0]), 'w') as f:
+      f.write(text)
+
+  reader = senv.Command('android/sensor_flowpilot.cpp', 'android/sensor_ndk.cpp', adapt_reader)
+  lib = senv.SharedLibrary('sensord', reader + ['sensord.cc'],
+                           LIBS=[cereal, 'messaging', common, 'android', 'capnp', 'zmq', 'kj', 'log', 'dl'])
+  senv.Depends(lib, messaging)

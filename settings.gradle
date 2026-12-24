@@ -1,15 +1,1 @@
 include 'android'
-include ':messaging'
-project(':messaging').projectDir = file('cereal/messaging')
-include ':definitions'
-project(':definitions').projectDir = file('cereal')
-include ':modeld'
-project(':modeld').projectDir = file('selfdrive/modeld')
-include ':sensord'
-project(':sensord').projectDir = file('selfdrive/sensord')
-include ':launcher'
-project(':launcher').projectDir = file('selfdrive/launcher')
-include ':common'
-project(':common').projectDir = file('flowpilot_compat')
-include ':hardware'
-project(':hardware').projectDir = file('system/hardware')

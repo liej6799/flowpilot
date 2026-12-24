@@ -50,7 +50,7 @@ android {
         }
 
         // set app version
-        versionName = project(':common').file('version.h').text.split("\"")[1].trim()
+        versionName = rootProject.file('common/version.h').text.split("\"")[1].trim()
     }
 
     compileOptions {
@@ -77,15 +77,6 @@ repositories {
 }
 
 dependencies {
-    implementation project(path: ':definitions')
-    implementation project(path: ':messaging')
-    implementation project(":hardware")
-    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:1.1.5'
-    implementation project(path: ':launcher')
-    implementation "androidx.lifecycle:lifecycle-extensions:2.2.0"
-    implementation project(":common")
-    implementation project(":sensord")
-    implementation project(':modeld')
     implementation files(
         'libs/QtAndroid.jar',
         'libs/QtAndroidBearer.jar',
@@ -96,28 +87,7 @@ dependencies {
     implementation "androidx.appcompat:appcompat:1.7.0"
     implementation 'com.github.bumptech.glide:glide:4.12.0'
     annotationProcessor 'com.github.bumptech.glide:compiler:4.12.0'
-
-    implementation("org.nd4j:nd4j-native-platform:$rootProject.nd4j_version") {
-        exclude((HashMap) [group: 'org.bytedeco', module: 'openblas-platform'])
-        exclude((HashMap) [group: 'org.bytedeco', module: 'mkl-platform'])
-        exclude((HashMap) [group: 'org.nd4j', module: 'nd4j-native'])
-        exclude((HashMap) [group: 'org.nd4j', module: 'guava:1.0.0-M1.1'])
-    }
-    implementation "org.bytedeco:javacpp:$rootProject.javacpp_version"
-    implementation "org.bytedeco:javacpp:$rootProject.javacpp_version:android-arm64"
-    implementation "org.nd4j:nd4j-native:$rootProject.nd4j_version"
-    implementation "org.nd4j:nd4j-native:$rootProject.nd4j_version:android-arm64"
-    implementation "org.bytedeco:openblas:$rootProject.openblas_version-$rootProject.javacpp_version"
-    implementation "org.bytedeco:openblas:$rootProject.openblas_version-$rootProject.javacpp_version:android-arm64"
     implementation(name: 'openpilot-0.1-arm64-v8a-debug', ext: 'aar')
-    implementation "org.capnproto:runtime:0.1.13"
-
-    def acraVersion = "5.8.4"
-    implementation "ch.acra:acra-http:$acraVersion"
-    implementation "ch.acra:acra-toast:$acraVersion"
-    implementation "ch.acra:acra-limiter:$acraVersion"
-
-    implementation "com.squareup.okhttp3:okhttp:4.10.0"
 }
 
 task prepareHybridModelAssets(type: Copy) {

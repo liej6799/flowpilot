@@ -1,14 +1,8 @@
 package ai.flow.android;
 
 import ai.flow.android.sensor.CameraHandler;
-import ai.flow.android.sensor.OnroadManager;
-import ai.flow.android.sensor.PandaManager;
 import ai.flow.android.vision.NativeModelExecutor;
-import ai.flow.common.ParamsInterface;
-import ai.flow.hardware.HardwareManager;
-import ai.flow.launcher.Launcher;
-import ai.flow.modeld.ModelExecutor;
-import ai.flow.sensor.SensorInterface;
+import ai.flow.flowy.ServicePandad;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
@@ -26,31 +20,25 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 
-import org.acra.ACRA;
-import org.acra.ErrorReporter;
 import org.qtproject.qt5.android.bindings.QtActivity;
 
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.HashMap;
-import java.util.Map;
 
 /**
- * Launches LegacyPilot's real Qt C++ UI (selfdrive/ui/ui.cc + MainWindow) via QtActivity,
- * alongside Android Camera2, SNPE 2.32 C++ hybrid_modeld, PandaManager, and OnroadManager.
+ * Minimal Android Activity bridge that boots LegacyPilot's Qt C++ UI (selfdrive/ui/ui.cc),
+ * C++ NDK Camera2 (libcamerad.so), C++ SNPE hybrid_modeld (libhybrid_modeld.so),
+ * and C++ boardd/pandaflash (ServicePandad).
  */
 public class AndroidLauncher extends QtActivity {
     private static final String TAG = "AndroidLauncher";
 
-    public static Map<String, SensorInterface> sensors;
-    public static Map<String, SensorInterface> managers;
     public static Context appContext;
-    public static ParamsInterface params;
 
-    private Launcher launcher;
-    private ModelExecutor modelExecutor;
+    private CameraHandler cameraHandler;
+    private NativeModelExecutor modelExecutor;
     private volatile boolean running = true;
     private Thread servicesThread;
 
@@ -147,8 +135,6 @@ public class AndroidLauncher extends QtActivity {
         super.onCreate(savedInstanceState);
 
         Window activity = getWindow();
-        HardwareManager androidHardwareManager = new AndroidHardwareManager(activity);
-        androidHardwareManager.enableScreenWakeLock(true);
         // Do NOT enable setSustainedPerformanceMode(true): on Snapdragon 7s Gen 2 / HyperOS
         // it hard-caps BIG Cortex-A78 cores at 1.34 GHz (56% of 2.40 GHz) even when cool.
         activity.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -161,7 +147,7 @@ public class AndroidLauncher extends QtActivity {
         activity.setAttributes(lp);
         applyFullscreenFlags();
 
-        params = ParamsInterface.getInstance();
+        final AndroidParams params = new AndroidParams(appContext);
 
         TelephonyManager telephonyManager = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
         String dongleID = "";
@@ -174,35 +160,13 @@ public class AndroidLauncher extends QtActivity {
         params.put("DeviceModel", Build.MODEL);
         params.putInt("FlowpilotPID", Process.myPid());
 
-        ErrorReporter acra = ACRA.getErrorReporter();
-        acra.putCustomData("DongleId", dongleID);
-        acra.putCustomData("FlowpilotVersion", params.getString("Version"));
-        acra.putCustomData("GitCommit", params.getString("GitCommit"));
-        acra.putCustomData("GitBranch", params.getString("GitBranch"));
-        acra.putCustomData("GitRemote", params.getString("GitRemote"));
-
-        // Manage camera, panda, and SNPE GPU hybrid_modeld off the UI thread.
-        // Only run camera + SNPE GPU inference when onroad or in driver view (like LegacyPilot),
-        // keeping the CPU/GPU completely free for smooth offroad Qt UI performance.
+        // Manage C++ NDK camera, C++ SNPE hybrid_modeld, and Panda USB service off the UI thread.
         servicesThread = new Thread(() -> {
             try {
-                CameraHandler cameraManager = new CameraHandler(appContext);
-                PandaManager pandaManager = new PandaManager(appContext);
-                OnroadManager onroadManager = new OnroadManager(appContext);
-
-                managers = new HashMap<String, SensorInterface>() {{
-                    put("panda", pandaManager);
-                    put("onroad", onroadManager);
-                }};
-                sensors = new HashMap<String, SensorInterface>() {{
-                    put("roadCamera", cameraManager);
-                }};
-
+                cameraHandler = new CameraHandler(appContext);
                 modelExecutor = new NativeModelExecutor(getApplication());
-                launcher = new Launcher(sensors, modelExecutor, managers);
 
-                // Start PandaManager (lightweight USB monitor)
-                pandaManager.start();
+                ServicePandad.start(appContext);
 
                 boolean cameraRunning = false;
                 boolean modelRunning = false;
@@ -212,10 +176,10 @@ public class AndroidLauncher extends QtActivity {
                     boolean needCamera = isOnroad || isDriverView;
 
                     if (needCamera && !cameraRunning) {
-                        cameraManager.start();
+                        cameraHandler.start();
                         cameraRunning = true;
                     } else if (!needCamera && cameraRunning) {
-                        cameraManager.stop();
+                        cameraHandler.stop();
                         cameraRunning = false;
                     }
 
@@ -223,14 +187,12 @@ public class AndroidLauncher extends QtActivity {
                         if (!modelExecutor.isInitialized()) {
                             modelExecutor.init();
                         }
-                        onroadManager.start();
                         modelExecutor.start();
-                        cameraManager.setModelEnabled(true);
+                        cameraHandler.setModelEnabled(true);
                         modelRunning = true;
                     } else if (!isOnroad && modelRunning) {
-                        cameraManager.setModelEnabled(false);
+                        cameraHandler.setModelEnabled(false);
                         modelExecutor.stop();
-                        onroadManager.stop();
                         modelRunning = false;
                     }
 
@@ -275,15 +237,15 @@ public class AndroidLauncher extends QtActivity {
     @Override
     protected void onDestroy() {
         running = false;
-        if (launcher != null) {
+        if (cameraHandler != null) {
             try {
-                launcher.dispose();
+                cameraHandler.dispose();
             } catch (Throwable ignored) {
             }
         }
-        if (params != null) {
+        if (modelExecutor != null) {
             try {
-                params.dispose();
+                modelExecutor.dispose();
             } catch (Throwable ignored) {
             }
         }

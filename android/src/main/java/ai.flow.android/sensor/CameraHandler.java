@@ -7,15 +7,12 @@ import android.util.Log;
 
 import androidx.core.app.ActivityCompat;
 
-import ai.flow.common.transformations.Camera;
-import ai.flow.sensor.SensorInterface;
-
 /**
  * Thin JNI lifecycle wrapper around C++ Android NDK Camera2 (system/camerad/cameras/camera_ndk.cc).
  * All frame capture, YUV plane handling, VisionIPC delivery to Qt UI, SNPE hybrid_modeld
  * dispatch, and cereal wideRoadCameraState publishing run natively in C++ with zero Java copies.
  */
-public class CameraHandler implements SensorInterface {
+public class CameraHandler {
     private static final String TAG = "CameraHandler";
     private static final String DEFAULT_CAMERA_ID = "0";
     private static final int TARGET_FPS = 20;
@@ -25,8 +22,8 @@ public class CameraHandler implements SensorInterface {
     }
 
     private final Context context;
-    public final int W = Camera.frameSize[0];
-    public final int H = Camera.frameSize[1];
+    public final int W = 1280;
+    public final int H = 720;
 
     private static native boolean nativeStart(String cameraId, int width, int height, int targetFps);
     private static native void nativeStop();
@@ -37,7 +34,6 @@ public class CameraHandler implements SensorInterface {
         this.context = context;
     }
 
-    @Override
     public void start() {
         if (ActivityCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
@@ -53,12 +49,10 @@ public class CameraHandler implements SensorInterface {
         nativeSetModelEnabled(enabled);
     }
 
-    @Override
     public void stop() {
         nativeStop();
     }
 
-    @Override
     public void dispose() {
         nativeDispose();
     }

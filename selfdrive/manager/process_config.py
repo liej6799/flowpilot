@@ -43,7 +43,7 @@ def only_offroad(started, params, CP: car.CarParams) -> bool:
   return not started
 
 procs = [
-  PythonProcess("keyvald", "selfdrive.keyvald", always_run, enabled=ANDROID, auto_restart=ANDROID),
+  PythonProcess("keyvald", "selfdrive.keyvald", always_run, enabled=False),
   NativeProcess("camerad", "selfdrive/camerad", ["./camerad"], driverview, enabled=not ANDROID),
   NativeProcess("clocksd", "system/clocksd", ["./clocksd"], only_onroad, enabled=not ANDROID),
   NativeProcess("logcatd", "system/logcatd", ["./logcatd"], only_onroad, enabled=not ANDROID),

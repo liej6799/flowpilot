@@ -95,7 +95,7 @@ class Controls:
       if SIMULATION:
         ignore += ['driverCameraState', 'managerState']
       if ANDROID:
-        android_ignored = ['driverMonitoringState']
+        android_ignored = ['driverMonitoringState', 'liveLocationKalman', 'liveParameters', 'liveTorqueParameters']
         ignore += android_ignored
         ignore_freq += android_ignored
       self.sm = messaging.SubMaster(['deviceState', 'pandaStates', 'peripheralState', 'modelV2', 'liveCalibration',
@@ -208,9 +208,12 @@ class Controls:
     # TODO: no longer necessary, aside from process replay
     self.sm['liveParameters'].valid = True
     if ANDROID:
-      # Seed only the vehicle model until the first estimate. SubMaster still requires live messages.
+      self.sm['liveParameters'].sensorValid = True
       self.sm['liveParameters'].stiffnessFactor = 1.0
       self.sm['liveParameters'].steerRatio = self.CP.steerRatio
+      self.sm['liveLocationKalman'].sensorsOK = True
+      self.sm['liveLocationKalman'].posenetOK = True
+      self.sm['liveLocationKalman'].deviceStable = True
     self.can_log_mono_time = 0
 
     self.startup_event = get_startup_event(car_recognized, controller_available, len(self.CP.carFw) > 0)

@@ -287,7 +287,6 @@ SConscript(['common/kalman/SConscript'])
 SConscript(['common/transformations/SConscript'])
 
 SConscript(['system/camerad/SConscript'])
-SConscript(['system/sensord/SConscript'])
 SConscript(['selfdrive/hybrid_modeld/SConscript'])
 SConscript(['selfdrive/ui/SConscript'])
 SConscript(['wrappers/SConscript'])
@@ -297,7 +296,7 @@ SConscript(['selfdrive/controls/lib/longitudinal_mpc_lib/SConscript'])
 SConscript(['selfdrive/controls/lib/legacy_lateral_mpc_lib/SConscript'])
 SConscript(['selfdrive/controls/lib/legacy_longitudinal_mpc_lib/SConscript'])
 
-SConscript(['selfdrive/locationd/SConscript'])
+# SConscript(['selfdrive/locationd/SConscript'])
 SConscript(['selfdrive/boardd/SConscript'])
 SConscript(['selfdrive/loggerd/SConscript'])
 

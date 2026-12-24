@@ -3,11 +3,7 @@ package ai.flow.android;
 import ai.flow.android.sensor.CameraHandler;
 import ai.flow.android.vision.NativeModelExecutor;
 import ai.flow.flowy.ServicePandad;
-import android.Manifest;
 import android.annotation.SuppressLint;
-import android.content.pm.PackageManager;
-import android.location.Location;
-import android.location.LocationListener;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
@@ -36,7 +32,7 @@ import java.io.InputStream;
  * C++ NDK Camera2 (libcamerad.so), C++ SNPE hybrid_modeld (libhybrid_modeld.so),
  * and C++ boardd/pandaflash (ServicePandad).
  */
-public class AndroidLauncher extends QtActivity implements LocationListener {
+public class AndroidLauncher extends QtActivity {
     private static final String TAG = "AndroidLauncher";
 
     public static Context appContext;
@@ -45,66 +41,6 @@ public class AndroidLauncher extends QtActivity implements LocationListener {
     private NativeModelExecutor modelExecutor;
     private volatile boolean running = true;
     private Thread servicesThread;
-
-    private static native void setSensordRunning(boolean onroad);
-    private static native void setLocationdRunning(boolean onroad);
-    private static volatile AndroidLauncher sensorOwner;
-    private static final int LOCATION_PERMISSION = 730;
-    private boolean visible, locationRequested, locationReady;
-
-    // Android delivers LocationListener callbacks on the main thread.
-    @Override public native void onLocationChanged(Location location);
-    private native void setGpsEnabled(boolean enabled);
-
-    private void refreshLocationPermission() {
-        boolean granted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-                == PackageManager.PERMISSION_GRANTED;
-        if (locationReady) setGpsEnabled(visible && granted && sensorOwner == this);
-        if (visible && !granted && !locationRequested) {
-            locationRequested = true;
-            requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION,
-                    Manifest.permission.ACCESS_FINE_LOCATION}, LOCATION_PERMISSION);
-        }
-    }
-
-    @Override protected void onStart() {
-        super.onStart();
-        visible = true;
-        refreshLocationPermission();
-    }
-
-    @Override protected void onStop() {
-        visible = false;
-        refreshLocationPermission();
-        super.onStop();
-    }
-
-    @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
-        super.onRequestPermissionsResult(code, names, results);
-        if (code == LOCATION_PERMISSION) refreshLocationPermission();
-    }
-
-    // An old activity may finish shutting down after its replacement starts.
-    private void updateMotionServices(boolean onroad) {
-        synchronized (AndroidLauncher.class) {
-            if (onroad && running) {
-                setSensordRunning(true);
-                if (sensorOwner != this) {
-                    setLocationdRunning(true);
-                    sensorOwner = this;
-                    runOnUiThread(() -> {
-                        locationReady = true;
-                        refreshLocationPermission();
-                    });
-                }
-            } else if (sensorOwner == this) {
-                runOnUiThread(() -> setGpsEnabled(false));
-                setLocationdRunning(false);
-                setSensordRunning(false);
-                sensorOwner = null;
-            }
-        }
-    }
 
     private static void extractAssetTree(AssetManager assets, String assetPath, File dst) throws IOException {
         String[] children = assets.list(assetPath);
@@ -232,13 +168,10 @@ public class AndroidLauncher extends QtActivity implements LocationListener {
 
                 ServicePandad.start(appContext);
 
-                System.loadLibrary("sensord");
-                System.loadLibrary("locationd");
                 boolean cameraRunning = false;
                 boolean modelRunning = false;
                 while (running) {
                     boolean isOnroad = params.existsAndCompare("IsOnroad", true);
-                    updateMotionServices(isOnroad);
                     boolean isDriverView = params.existsAndCompare("IsDriverViewEnabled", true);
                     boolean needCamera = isOnroad || isDriverView;
 
@@ -268,8 +201,6 @@ public class AndroidLauncher extends QtActivity implements LocationListener {
             } catch (InterruptedException ignored) {
             } catch (Throwable t) {
                 Log.e(TAG, "Error in Flowpilot native services loop", t);
-            } finally {
-                updateMotionServices(false);
             }
         }, "FlowpilotServices");
         servicesThread.start();
@@ -306,7 +237,6 @@ public class AndroidLauncher extends QtActivity implements LocationListener {
     @Override
     protected void onDestroy() {
         running = false;
-        updateMotionServices(false);
         if (cameraHandler != null) {
             try {
                 cameraHandler.dispose();

@@ -33,8 +33,6 @@ build_scons() {
   cp third_party/json11/libjson11.so android/libs/arm64-v8a
   cp wrappers/libpandaflash.so android/libs/arm64-v8a
   cp cereal/libmessaging.so android/libs/arm64-v8a
-  cp system/sensord/libsensord.so android/libs/arm64-v8a/
-  cp selfdrive/locationd/liblocationd.so android/libs/arm64-v8a/
   cp selfdrive/hybrid_modeld/libhybrid_modeld.so android/libs/arm64-v8a
   cp selfdrive/ui/libflowpilot_ui_arm64-v8a.so android/libs/arm64-v8a
   cp third_party/snpe/arm64-v8a/libSNPE.so android/libs/arm64-v8a

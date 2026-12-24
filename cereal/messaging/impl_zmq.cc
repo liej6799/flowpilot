@@ -101,8 +101,7 @@ int ZMQPubSocket::connect(Context *context, std::string endpoint, bool check_end
     return -1;
   }
 
-  // Keep phone-derived position data off the network.
-  full_endpoint = endpoint == "liveLocationKalman" ? "tcp://127.0.0.1:" : "tcp://*:";
+  full_endpoint = "tcp://*:";
   if (check_endpoint){
     full_endpoint += std::to_string(get_port(endpoint));
   } else {

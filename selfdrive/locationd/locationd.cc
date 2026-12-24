@@ -10,7 +10,9 @@
 using namespace EKFS;
 using namespace Eigen;
 
+#ifndef FLOWPILOT_LOCATION
 ExitHandler do_exit;
+#endif
 const double ACCEL_SANITY_CHECK = 100.0;  // m/s^2
 const double ROTATION_SANITY_CHECK = 10.0;  // rad/s
 const double TRANS_SANITY_CHECK = 200.0;  // m/s
@@ -391,11 +393,11 @@ void Localizer::handle_gps(double current_time, const cereal::GpsLocationData::R
   VectorXd initial_pose_ecef_quat = quat2vector(euler2quat(ecef_euler_from_ned({ ecef_pos(0), ecef_pos(1), ecef_pos(2) }, orientation_ned_gps)));
 
   if (ecef_vel.norm() > 5.0 && orientation_error.norm() > 1.0) {
-    LOGE("Locationd vs ubloxLocation orientation difference too large, kalman reset");
+    LOGE("Locationd vs GPS orientation difference too large, kalman reset");
     this->reset_kalman(NAN, initial_pose_ecef_quat, ecef_pos, ecef_vel, ecef_pos_R, ecef_vel_R);
     this->kf->predict_and_observe(sensor_time, OBSERVATION_ECEF_ORIENTATION_FROM_GPS, { initial_pose_ecef_quat });
   } else if (gps_est_error > 100.0) {
-    LOGE("Locationd vs ubloxLocation position difference too large, kalman reset");
+    LOGE("Locationd vs GPS position difference too large, kalman reset");
     this->reset_kalman(NAN, initial_pose_ecef_quat, ecef_pos, ecef_vel, ecef_pos_R, ecef_vel_R);
   }
 
@@ -560,7 +562,7 @@ void Localizer::reset_kalman(double current_time) {
 }
 
 void Localizer::finite_check(double current_time) {
-  bool all_finite = this->kf->get_x().array().isFinite().all() or this->kf->get_P().array().isFinite().all();
+  bool all_finite = this->kf->get_x().array().isFinite().all() && this->kf->get_P().array().isFinite().all();
   if (!all_finite) {
     LOGE("Non-finite values detected, kalman reset");
     this->reset_kalman(current_time);
@@ -629,6 +631,14 @@ void Localizer::handle_msg_bytes(const char *data, const size_t size) {
 
 void Localizer::handle_msg(const cereal::Event::Reader& log) {
   double t = log.getLogMonoTime() * 1e-9;
+#ifdef FLOWPILOT_LOCATION
+  // Python publishers use CLOCK_MONOTONIC. Native samples use CLOCK_BOOTTIME.
+  if (log.isCarState() || log.isLiveCalibration()) {
+    timespec mono{};
+    clock_gettime(CLOCK_MONOTONIC, &mono);
+    t += seconds_since_boot() - (mono.tv_sec + mono.tv_nsec * 1e-9);
+  }
+#endif
   this->time_check(t);
   #ifndef QCOM
   if (log.isAccelerometer()) {
@@ -659,6 +669,13 @@ void Localizer::handle_msg(const cereal::Event::Reader& log) {
 kj::ArrayPtr<capnp::byte> Localizer::get_message_bytes(MessageBuilder& msg_builder, bool inputsOK,
                                                        bool sensorsOK, bool gpsOK, bool msgValid) {
   cereal::Event::Builder evt = msg_builder.initEvent();
+#ifdef FLOWPILOT_LOCATION
+  // torqued interpolates against Python carState and carControl timestamps.
+  timespec mono{};
+  clock_gettime(CLOCK_MONOTONIC, &mono);
+  evt.setLogMonoTime(uint64_t(mono.tv_sec) * 1000000000ULL + mono.tv_nsec);
+  if (gnss_source == PHONE && !gpsOK) gps_mode = false;
+#endif
   evt.setValid(msgValid);
   cereal::LiveLocationKalman::Builder liveLoc = evt.initLiveLocationKalman();
   this->build_live_location(liveLoc);
@@ -669,7 +686,7 @@ kj::ArrayPtr<capnp::byte> Localizer::get_message_bytes(MessageBuilder& msg_build
 }
 
 bool Localizer::is_gps_ok() {
-  return (this->kf->get_filter_time() - this->last_gps_msg) < 2.0;
+  return last_gps_msg > 0 && (this->kf->get_filter_time() - last_gps_msg) < 2.0;
 }
 
 bool Localizer::critical_services_valid(std::map<std::string, double> critical_services) {
@@ -707,6 +724,14 @@ void Localizer::determine_gps_mode(double current_time) {
 
 void Localizer::configure_gnss_source(LocalizerGnssSource source) {
   this->gnss_source = source;
+  if (source == LocalizerGnssSource::PHONE) {
+    // Both reported position uncertainties matter for a handset fix.
+    gps_std_factor = 2.0;
+    gps_variance_factor = 1.0;
+    gps_vertical_variance_factor = 1.0;
+    gps_time_offset = 0.0;
+    return;
+  }
   if (source == LocalizerGnssSource::UBLOX) {
     this->gps_std_factor = 10.0;
     this->gps_variance_factor = 1.0;
@@ -720,6 +745,7 @@ void Localizer::configure_gnss_source(LocalizerGnssSource source) {
   }
 }
 
+#ifndef FLOWPILOT_LOCATION
 int Localizer::locationd_thread() {
   LocalizerGnssSource source;
   const char* gps_location_socket;
@@ -813,3 +839,5 @@ int main() {
   Localizer localizer;
   return localizer.locationd_thread();
 }
+
+#endif

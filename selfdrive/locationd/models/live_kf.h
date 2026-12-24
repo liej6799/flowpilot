@@ -9,7 +9,11 @@
 #include <eigen3/Eigen/Core>
 #include <eigen3/Eigen/Dense>
 
+#ifdef FLOWPILOT_LOCATION
+#include "android_kf/live_kf_constants.h"
+#else
 #include "generated/live_kf_constants.h"
+#endif
 #include "rednose/helpers/ekf_sym.h"
 
 #define EARTH_GM 3.986005e14  // m^3/s^2 (gravitational constant * mass of earth)

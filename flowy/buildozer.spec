@@ -25,7 +25,7 @@ source.include_patterns = common/version.h
 #source.exclude_dirs = tests
 
 # (list) List of exclusions using pattern matching
-source.exclude_patterns = *.h,selfdrive/hybrid_modeld/libhybrid_modeld.so,system/sensord/libsensord.so
+source.exclude_patterns = *.h,selfdrive/hybrid_modeld/libhybrid_modeld.so,system/sensord/libsensord.so,selfdrive/locationd/liblocationd.so,selfdrive/locationd/test/learner_replay.py
 
 version = 0.1
 

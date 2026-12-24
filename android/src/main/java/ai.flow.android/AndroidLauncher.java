@@ -43,15 +43,38 @@ public class AndroidLauncher extends QtActivity {
     private Thread servicesThread;
 
     private static native void setSensordRunning(boolean onroad);
+    private static native void setLocationdRunning(boolean onroad);
     private static AndroidLauncher sensorOwner;
+    private PhoneGps phoneGps;
+
+    @Override protected void onStart() {
+        super.onStart();
+        phoneGps.setVisible(true);
+    }
+
+    @Override protected void onStop() {
+        phoneGps.setVisible(false);
+        super.onStop();
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        super.onRequestPermissionsResult(code, names, results);
+        if (code == 730) phoneGps.update();
+    }
 
     // An old activity may finish shutting down after its replacement starts.
-    private void updateSensord(boolean onroad) {
+    private void updateMotionServices(boolean onroad) {
         synchronized (AndroidLauncher.class) {
             if (onroad && running) {
                 setSensordRunning(true);
-                sensorOwner = this;
+                if (sensorOwner != this) {
+                    setLocationdRunning(true);
+                    sensorOwner = this;
+                    runOnUiThread(() -> phoneGps.setOnroad(true));
+                }
             } else if (sensorOwner == this) {
+                runOnUiThread(() -> phoneGps.setOnroad(false));
+                setLocationdRunning(false);
                 setSensordRunning(false);
                 sensorOwner = null;
             }
@@ -149,6 +172,7 @@ public class AndroidLauncher extends QtActivity {
 
         // Boot QtActivity (loads Qt5 libraries + libflowpilot_ui_arm64-v8a.so and starts LegacyPilot main())
         super.onCreate(savedInstanceState);
+        phoneGps = new PhoneGps(this);
 
         Window activity = getWindow();
         // Do NOT enable setSustainedPerformanceMode(true): on Snapdragon 7s Gen 2 / HyperOS
@@ -185,11 +209,12 @@ public class AndroidLauncher extends QtActivity {
                 ServicePandad.start(appContext);
 
                 System.loadLibrary("sensord");
+                System.loadLibrary("locationd");
                 boolean cameraRunning = false;
                 boolean modelRunning = false;
                 while (running) {
                     boolean isOnroad = params.existsAndCompare("IsOnroad", true);
-                    updateSensord(isOnroad);
+                    updateMotionServices(isOnroad);
                     boolean isDriverView = params.existsAndCompare("IsDriverViewEnabled", true);
                     boolean needCamera = isOnroad || isDriverView;
 
@@ -220,7 +245,7 @@ public class AndroidLauncher extends QtActivity {
             } catch (Throwable t) {
                 Log.e(TAG, "Error in Flowpilot native services loop", t);
             } finally {
-                updateSensord(false);
+                updateMotionServices(false);
             }
         }, "FlowpilotServices");
         servicesThread.start();
@@ -257,7 +282,7 @@ public class AndroidLauncher extends QtActivity {
     @Override
     protected void onDestroy() {
         running = false;
-        updateSensord(false);
+        updateMotionServices(false);
         if (cameraHandler != null) {
             try {
                 cameraHandler.dispose();

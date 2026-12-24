@@ -188,8 +188,8 @@ def manager_thread() -> None:
   if android:
     sm_services += [
       'controlsState', 'lateralPlan', 'radarState',
-      'liveCalibration', 'liveTorqueParameters',
-      'can', 'modelV2', 'cameraOdometry', 'carState',
+      'liveCalibration', 'liveParameters', 'liveTorqueParameters',
+      'can', 'modelV2', 'cameraOdometry', 'carState', 'liveLocationKalman',
     ]
   sm = messaging.SubMaster(sm_services, poll='deviceState')
   pm = messaging.PubMaster(['managerState'])

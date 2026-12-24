@@ -1,4 +1,24 @@
-Import('env', 'common', 'cereal', 'messaging', 'libkf', 'transformations')
+Import('env', 'common', 'cereal', 'messaging', 'transformations')
+
+if 'android' in str(env['CC']):
+  loc = env.Clone()
+  loc.Append(CPPDEFINES=['FLOWPILOT_LOCATION'], CCFLAGS=['-g0'])
+  sources = ['locationd.cc', 'models/live_kf.cc', 'models/android_kf/live.cpp',
+             '#rednose/helpers/common_ekf.cc', '#rednose/helpers/ekf_sym.cc', 'android_location.cc']
+  lib = loc.SharedLibrary('locationd', sources, LIBS=[cereal, 'messaging', common, 'capnp', 'kj', 'zmq', 'log'] + transformations)
+  loc.Depends(lib, messaging)
+  # paramsd runs in the embedded Python process. Link its own car model and
+  # registry into the extension so it does not depend on the UI process.
+  Import('envCython')
+  car = envCython.Clone()
+  car.Prepend(CPPPATH=['#flowy/.buildozer/android/platform/build-arm64-v8a/build/python-installs/openpilot/arm64-v8a/numpy/_core/include'])
+  car.Append(CCFLAGS=['-g0'], LINKFLAGS=['-Wl,--no-undefined'], LIBS=[common, 'zmq', 'log'])
+  car.Program('#rednose/helpers/ekf_sym_pyx.so',
+              ['#rednose/helpers/ekf_sym_pyx.pyx', '#rednose/helpers/ekf_sym.cc',
+               '#rednose/helpers/common_ekf.cc', 'models/android_kf/car.cpp'])
+  Return()
+
+Import('libkf')
 
 loc_libs = [cereal, messaging, 'zmq', common, 'capnp', 'kj', 'pthread']
 

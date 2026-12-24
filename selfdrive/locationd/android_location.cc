@@ -62,12 +62,7 @@ Java_ai_flow_android_AndroidLauncher_setLocationdRunning(JNIEnv *, jclass, jbool
   }
 }
 
-extern "C" JNIEXPORT void JNICALL
-Java_ai_flow_android_PhoneGps_submit(JNIEnv *, jclass, jlong elapsed, jlong utc, jdouble lat, jdouble lon,
-                                    jdouble altitude, jfloat speed, jfloat bearing, jfloat hacc,
-                                    jfloat vacc, jfloat sacc, jfloat bacc) {
+void submit_phone_fix(const PhoneFix &fix) {
   std::lock_guard<std::mutex> lock(fix_lock);
-  if (running && (!pending || elapsed > pending->elapsed_ns)) {
-    pending = PhoneFix{elapsed, utc, lat, lon, altitude, speed, bearing, hacc, vacc, sacc, bacc};
-  }
+  if (running && (!pending || fix.elapsed_ns > pending->elapsed_ns)) pending = fix;
 }

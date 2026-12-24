@@ -4,7 +4,7 @@ if 'android' in str(env['CC']):
   loc = env.Clone()
   loc.Append(CPPDEFINES=['FLOWPILOT_LOCATION'], CCFLAGS=['-g0'])
   sources = ['locationd.cc', 'models/live_kf.cc', 'models/android_kf/live.cpp',
-             '#rednose/helpers/common_ekf.cc', '#rednose/helpers/ekf_sym.cc', 'android_location.cc']
+             '#rednose/helpers/common_ekf.cc', '#rednose/helpers/ekf_sym.cc', 'android_location.cc', 'android_gps.cc']
   lib = loc.SharedLibrary('locationd', sources, LIBS=[cereal, 'messaging', common, 'capnp', 'kj', 'zmq', 'log'] + transformations)
   loc.Depends(lib, messaging)
   # paramsd runs in the embedded Python process. Link its own car model and

@@ -3,7 +3,11 @@ package ai.flow.android;
 import ai.flow.android.sensor.CameraHandler;
 import ai.flow.android.vision.NativeModelExecutor;
 import ai.flow.flowy.ServicePandad;
+import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationListener;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
@@ -32,7 +36,7 @@ import java.io.InputStream;
  * C++ NDK Camera2 (libcamerad.so), C++ SNPE hybrid_modeld (libhybrid_modeld.so),
  * and C++ boardd/pandaflash (ServicePandad).
  */
-public class AndroidLauncher extends QtActivity {
+public class AndroidLauncher extends QtActivity implements LocationListener {
     private static final String TAG = "AndroidLauncher";
 
     public static Context appContext;
@@ -44,22 +48,40 @@ public class AndroidLauncher extends QtActivity {
 
     private static native void setSensordRunning(boolean onroad);
     private static native void setLocationdRunning(boolean onroad);
-    private static AndroidLauncher sensorOwner;
-    private PhoneGps phoneGps;
+    private static volatile AndroidLauncher sensorOwner;
+    private static final int LOCATION_PERMISSION = 730;
+    private boolean visible, locationRequested, locationReady;
+
+    // Android delivers LocationListener callbacks on the main thread.
+    @Override public native void onLocationChanged(Location location);
+    private native void setGpsEnabled(boolean enabled);
+
+    private void refreshLocationPermission() {
+        boolean granted = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+        if (locationReady) setGpsEnabled(visible && granted && sensorOwner == this);
+        if (visible && !granted && !locationRequested) {
+            locationRequested = true;
+            requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION,
+                    Manifest.permission.ACCESS_FINE_LOCATION}, LOCATION_PERMISSION);
+        }
+    }
 
     @Override protected void onStart() {
         super.onStart();
-        phoneGps.setVisible(true);
+        visible = true;
+        refreshLocationPermission();
     }
 
     @Override protected void onStop() {
-        phoneGps.setVisible(false);
+        visible = false;
+        refreshLocationPermission();
         super.onStop();
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
         super.onRequestPermissionsResult(code, names, results);
-        if (code == 730) phoneGps.update();
+        if (code == LOCATION_PERMISSION) refreshLocationPermission();
     }
 
     // An old activity may finish shutting down after its replacement starts.
@@ -70,10 +92,13 @@ public class AndroidLauncher extends QtActivity {
                 if (sensorOwner != this) {
                     setLocationdRunning(true);
                     sensorOwner = this;
-                    runOnUiThread(() -> phoneGps.setOnroad(true));
+                    runOnUiThread(() -> {
+                        locationReady = true;
+                        refreshLocationPermission();
+                    });
                 }
             } else if (sensorOwner == this) {
-                runOnUiThread(() -> phoneGps.setOnroad(false));
+                runOnUiThread(() -> setGpsEnabled(false));
                 setLocationdRunning(false);
                 setSensordRunning(false);
                 sensorOwner = null;
@@ -172,7 +197,6 @@ public class AndroidLauncher extends QtActivity {
 
         // Boot QtActivity (loads Qt5 libraries + libflowpilot_ui_arm64-v8a.so and starts LegacyPilot main())
         super.onCreate(savedInstanceState);
-        phoneGps = new PhoneGps(this);
 
         Window activity = getWindow();
         // Do NOT enable setSustainedPerformanceMode(true): on Snapdragon 7s Gen 2 / HyperOS

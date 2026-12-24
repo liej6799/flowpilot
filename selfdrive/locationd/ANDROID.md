@@ -39,6 +39,12 @@ supervisor or validate any vehicle's calibration.
 
 ## Phone GPS
 
+The C++ adapter in `android_gps.cc` uses JNI to register and unregister
+Android's GPS provider and read each Location. AndroidLauncher handles the
+permission dialog and lifecycle and declares the native LocationListener
+callback. Both subscription changes and callbacks run on the main looper.
+Only the newest pending fix crosses into the locationd worker.
+
 Grant precise location while using the app to enable the phone's GPS provider.
 The listener runs only while the activity is visible and on-road. Denial,
 approximate-only permission and missing GPS are supported. No background

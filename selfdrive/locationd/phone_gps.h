@@ -38,3 +38,5 @@ struct PhoneFix {
     filter.finite_check(now * 1e-9);
   }
 };
+
+void submit_phone_fix(const PhoneFix &fix);

@@ -17,7 +17,11 @@
 
 
 void SoftwarePanel::checkForUpdates() {
+#ifdef __ANDROID__
+  params.put("UpdaterRequest", "check");
+#else
   std::system("pkill -SIGUSR1 -f selfdrive.updated");
+#endif
 }
 
 SoftwarePanel::SoftwarePanel(QWidget* parent) : ListWidget(parent) {
@@ -36,7 +40,11 @@ SoftwarePanel::SoftwarePanel(QWidget* parent) : ListWidget(parent) {
     if (downloadBtn->text() == tr("CHECK")) {
       checkForUpdates();
     } else {
+#ifdef __ANDROID__
+      params.put("UpdaterRequest", "download");
+#else
       std::system("pkill -SIGHUP -f selfdrive.updated");
+#endif
     }
   });
   addItem(downloadBtn);
@@ -44,8 +52,13 @@ SoftwarePanel::SoftwarePanel(QWidget* parent) : ListWidget(parent) {
   // install update btn
   installBtn = new ButtonControl(tr("Install Update"), tr("INSTALL"));
   connect(installBtn, &ButtonControl::clicked, [=]() {
+#ifdef __ANDROID__
+    params.putBool("UpdaterInstallRequested", true);
+    installBtn->setEnabled(true);
+#else
     installBtn->setEnabled(false);
     params.putBool("DoReboot", true);
+#endif
   });
   addItem(installBtn);
 
@@ -108,6 +121,9 @@ void SoftwarePanel::updateLabels() {
   fs_watch->addParam("LastUpdateTime");
   fs_watch->addParam("UpdateFailedCount");
   fs_watch->addParam("UpdaterState");
+  fs_watch->addParam("UpdaterFetchAvailable");
+  fs_watch->addParam("UpdaterCurrentDescription");
+  fs_watch->addParam("UpdaterNewDescription");
   fs_watch->addParam("UpdateAvailable");
 
   if (!isVisible()) {

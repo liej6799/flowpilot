@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
+import json
 import os
 import subprocess
-from typing import List, Optional, TypeVar
+from typing import Dict, List, Optional, TypeVar
 from functools import lru_cache
 
 from openpilot.common.basedir import BASEDIR
@@ -18,6 +19,19 @@ def cache(user_function, /):
   return lru_cache(maxsize=None)(user_function)
 
 
+@cache
+def get_build_info() -> Dict[str, str]:
+  path = os.path.join(BASEDIR, "common", "build_info.json")
+  try:
+    with open(path, "r", encoding="utf-8") as f:
+      data = json.load(f)
+      if isinstance(data, dict):
+        return {str(k): str(v) for k, v in data.items() if v is not None}
+  except Exception:
+    pass
+  return {}
+
+
 def run_cmd(cmd: List[str]) -> str:
   return subprocess.check_output(cmd, encoding='utf8').strip()
 
@@ -31,22 +45,35 @@ def run_cmd_default(cmd: List[str], default: Optional[str] = None) -> Optional[s
 
 @cache
 def get_commit(branch: str = "HEAD", default: Optional[str] = "") -> Optional[str]:
-  return run_cmd_default(["git", "rev-parse", branch], default=default)
+  res = run_cmd_default(["git", "rev-parse", branch], default=None)
+  if res:
+    return res
+  return get_build_info().get("commit") or default
 
 
 @cache
 def get_commit_date(commit: str = "HEAD", default: Optional[str] = "") -> Optional[str]:
-  return run_cmd_default(["git", "show", "--no-patch", "--format='%ct %ci'", commit], default=default)
+  res = run_cmd_default(["git", "show", "--no-patch", "--format='%ct %ci'", commit], default=None)
+  if res:
+    return res
+  return get_build_info().get("commit_date") or default
 
 
 @cache
 def get_short_branch(default: Optional[str] = "") -> Optional[str]:
-  return run_cmd_default(["git", "rev-parse", "--abbrev-ref", "HEAD"], default=default)
+  res = run_cmd_default(["git", "rev-parse", "--abbrev-ref", "HEAD"], default=None)
+  if res:
+    return res
+  return get_build_info().get("branch") or default
 
 
 @cache
 def get_branch(default: Optional[str] = "") -> Optional[str]:
-  return run_cmd_default(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], default=default)
+  res = run_cmd_default(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], default=None)
+  if res:
+    return res
+  b = get_build_info().get("branch")
+  return f"origin/{b}" if b else default
 
 
 @cache
@@ -56,7 +83,16 @@ def get_origin(default: Optional[str] = "") -> Optional[str]:
     tracking_remote = run_cmd(["git", "config", "branch." + local_branch + ".remote"])
     return run_cmd(["git", "config", "remote." + tracking_remote + ".url"])
   except (subprocess.CalledProcessError, OSError):  # Not on a branch or git unavailable
-    return run_cmd_default(["git", "config", "--get", "remote.origin.url"], default=default)
+    res = run_cmd_default(["git", "config", "--get", "remote.origin.url"], default=None)
+    if res:
+      return res
+    repo = get_build_info().get("repo")
+    return f"https://github.com/{repo}.git" if repo else default
+
+
+@cache
+def get_release_tag(default: str = "") -> str:
+  return get_build_info().get("release_tag") or default
 
 
 @cache

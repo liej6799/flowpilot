@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
+import json
 import os
 import re
 import datetime
+import ssl
 import subprocess
-import psutil
+import urllib.request
+import urllib.error
 import shutil
 import signal
 import fcntl
@@ -11,16 +14,33 @@ import time
 import threading
 from collections import defaultdict
 from pathlib import Path
-from typing import List, Union, Optional
-from markdown_it import MarkdownIt
+from typing import Any, Dict, List, Union, Optional
+
+try:
+  import psutil
+except ImportError:
+  psutil = None
 
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.common.time import system_time_valid
-from openpilot.system.hardware import AGNOS, HARDWARE
+from openpilot.system.hardware import AGNOS, EON, HARDWARE
 from openpilot.system.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.alertmanager import set_offroad_alert
-from openpilot.system.version import is_tested_branch
+from openpilot.system.version import (
+  get_build_info,
+  get_commit,
+  get_commit_date,
+  get_normalized_origin,
+  get_release_tag,
+  get_short_branch,
+  get_version,
+  is_tested_branch,
+)
+
+ANDROID = "ANDROID_DATA" in os.environ
+DEFAULT_GITHUB_REPO = "liej6799/flowpilot"
+DEFAULT_RELEASE_BRANCH = "release-legacy"
 
 LOCK_FILE = os.getenv("UPDATER_LOCK_FILE", "/tmp/safe_staging_overlay.lock")
 STAGING_ROOT = os.getenv("UPDATER_STAGING_ROOT", "/data/safe_staging")
@@ -76,6 +96,7 @@ def parse_release_notes(basedir: str) -> bytes:
     with open(os.path.join(basedir, "RELEASES.md"), "rb") as f:
       r = f.read().split(b'\n\n', 1)[0]  # Slice latest release notes
     try:
+      from markdown_it import MarkdownIt
       return bytes(MarkdownIt().render(r.decode("utf-8")), encoding="utf-8")
     except Exception:
       return r + b"\n"
@@ -419,7 +440,386 @@ class Updater:
     cloudlog.info("finalize success!")
 
 
+def _make_ssl_context() -> ssl.SSLContext:
+  for capath in ("/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"):
+    if os.path.isdir(capath):
+      try:
+        return ssl.create_default_context(capath=capath)
+      except Exception:
+        pass
+  try:
+    import certifi
+    return ssl.create_default_context(cafile=certifi.where())
+  except Exception:
+    return ssl.create_default_context()
+
+
+def _github_repo_slug() -> str:
+  info = get_build_info()
+  if info.get("repo"):
+    return info["repo"]
+  norm = get_normalized_origin()
+  if norm.startswith("github.com/"):
+    parts = norm.split("/")
+    if len(parts) >= 3:
+      return f"{parts[1]}/{parts[2]}"
+  return DEFAULT_GITHUB_REPO
+
+
+def _extract_short_commit(tag: str, body: str) -> str:
+  m = re.search(r'-([0-9a-f]{7,40})$', tag.strip())
+  if m:
+    return m.group(1)[:7]
+  m = re.search(r'(?i)\bcommit[:\s]+`?([0-9a-f]{7,40})`?', body or "")
+  if m:
+    return m.group(1)[:7]
+  return ""
+
+
+def _format_iso_date(iso_str: str) -> str:
+  if not iso_str:
+    return ""
+  try:
+    dt = datetime.datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
+    return dt.strftime("%b %d")
+  except Exception:
+    return ""
+
+
+class AndroidUpdater:
+  def __init__(self):
+    self.params = Params()
+    self.repo = _github_repo_slug()
+    self.updates_dir = os.getenv(
+      "UPDATER_ANDROID_DIR",
+      os.path.join(os.path.dirname(os.path.abspath(BASEDIR)), "updates"),
+    )
+    self.apk_path = os.path.join(self.updates_dir, "flowpilot-update.apk")
+    self.meta_path = os.path.join(self.updates_dir, "flowpilot-update.json")
+    self.ssl_ctx = _make_ssl_context()
+    self.available_branches: List[str] = [DEFAULT_RELEASE_BRANCH]
+    self.latest_release: Optional[Dict[str, Any]] = None
+    self._has_internet: bool = False
+
+  @property
+  def target_branch(self) -> str:
+    b = self.params.get("UpdaterTargetBranch", encoding="utf-8")
+    if not b:
+      b = get_short_branch() or DEFAULT_RELEASE_BRANCH
+      if b not in (DEFAULT_RELEASE_BRANCH,):
+        b = DEFAULT_RELEASE_BRANCH
+      self.params.put("UpdaterTargetBranch", b)
+    return b
+
+  def _current_description(self) -> str:
+    version = get_version()
+    branch = get_short_branch() or DEFAULT_RELEASE_BRANCH
+    commit = (get_commit() or "")[:7]
+    commit_date = ""
+    raw_date = (get_commit_date() or "").strip("'\" ")
+    if raw_date:
+      try:
+        ts = int(raw_date.split()[0])
+        commit_date = datetime.datetime.fromtimestamp(ts).strftime("%b %d")
+      except Exception:
+        pass
+    parts = [p for p in (version, branch, commit, commit_date) if p]
+    return " / ".join(parts)
+
+  def _current_release_notes(self) -> bytes:
+    info = get_build_info()
+    tag = info.get("release_tag", "")
+    notes = info.get("notes", "")
+    lines = []
+    if tag:
+      lines.append(f"Build: {tag}")
+    if notes:
+      lines.append(notes)
+    if not lines:
+      return parse_release_notes(BASEDIR)
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+  def _is_release_newer(self, rel: Optional[Dict[str, Any]]) -> bool:
+    if not rel:
+      return False
+    local_tag = get_release_tag()
+    local_commit = (get_commit() or "").lower()
+    remote_tag = rel.get("tag_name", "")
+    remote_commit = rel.get("commit", "").lower()
+
+    if local_tag and remote_tag == local_tag:
+      return False
+    if local_commit and remote_commit and local_commit.startswith(remote_commit[:7]):
+      return False
+    return True
+
+  def _is_downloaded(self, rel: Optional[Dict[str, Any]]) -> bool:
+    if not rel or not os.path.isfile(self.apk_path) or not os.path.isfile(self.meta_path):
+      return False
+    try:
+      with open(self.meta_path, "r", encoding="utf-8") as f:
+        meta = json.load(f)
+      expected_size = int(rel.get("apk_size", 0))
+      actual_size = os.path.getsize(self.apk_path)
+      if meta.get("tag_name") != rel.get("tag_name"):
+        return False
+      if expected_size > 0 and actual_size != expected_size:
+        return False
+      return actual_size > 0
+    except Exception:
+      return False
+
+  @property
+  def update_available(self) -> bool:
+    return self._is_release_newer(self.latest_release)
+
+  @property
+  def update_ready(self) -> bool:
+    return self.update_available and self._is_downloaded(self.latest_release)
+
+  def _new_description(self) -> str:
+    if not self.latest_release:
+      return ""
+    rel = self.latest_release
+    parts = [p for p in (rel.get("version"), rel.get("branch"), rel.get("commit"), rel.get("date")) if p]
+    return " / ".join(parts) if parts else rel.get("name") or rel.get("tag_name", "")
+
+  def _new_release_notes(self) -> bytes:
+    if not self.latest_release:
+      return b""
+    body = (self.latest_release.get("body") or self.latest_release.get("name") or "").strip()
+    return (body + "\n").encode("utf-8") if body else b""
+
+  def set_params(self, update_success: bool, failed_count: int, exception: Optional[str]) -> None:
+    self.params.put("UpdateFailedCount", str(failed_count))
+    self.params.put_bool("UpdaterFetchAvailable", self.update_available)
+    self.params.put("UpdaterAvailableBranches", ",".join(self.available_branches))
+
+    if update_success:
+      self.params.put("LastUpdateTime", datetime.datetime.utcnow().isoformat().encode("utf8"))
+
+    if exception is None:
+      self.params.remove("LastUpdateException")
+    else:
+      self.params.put("LastUpdateException", exception)
+
+    self.params.put("UpdaterCurrentDescription", self._current_description())
+    self.params.put("UpdaterCurrentReleaseNotes", self._current_release_notes())
+    self.params.put("UpdaterNewDescription", self._new_description())
+    self.params.put("UpdaterNewReleaseNotes", self._new_release_notes())
+    ready = self.update_ready
+    self.params.put_bool("UpdateAvailable", ready)
+    if ready:
+      self.params.put("UpdaterApkPath", self.apk_path)
+
+  def _pick_apk_asset(self, assets: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    apks = [a for a in assets if str(a.get("name", "")).lower().endswith(".apk")]
+    if not apks:
+      return None
+    for a in apks:
+      if "release" in str(a.get("name", "")).lower():
+        return a
+    return apks[0]
+
+  def check_for_update(self) -> None:
+    url = f"https://api.github.com/repos/{self.repo}/releases?per_page=20"
+    req = urllib.request.Request(
+      url,
+      headers={
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "flowpilot-android-updater",
+      },
+    )
+    with urllib.request.urlopen(req, timeout=20, context=self.ssl_ctx) as resp:
+      releases = json.loads(resp.read().decode("utf-8"))
+    self._has_internet = True
+
+    branches: List[str] = [DEFAULT_RELEASE_BRANCH]
+    target = self.target_branch
+    matched: Optional[Dict[str, Any]] = None
+    fallback: Optional[Dict[str, Any]] = None
+
+    for rel in releases:
+      if rel.get("draft"):
+        continue
+      asset = self._pick_apk_asset(rel.get("assets") or [])
+      if not asset:
+        continue
+
+      tag = str(rel.get("tag_name") or "")
+      branch = str(rel.get("target_commitish") or "")
+      if branch and len(branch) != 40 and branch not in branches:
+        branches.append(branch)
+
+      info = {
+        "tag_name": tag,
+        "name": str(rel.get("name") or tag),
+        "body": str(rel.get("body") or ""),
+        "branch": branch if (branch and len(branch) != 40) else target,
+        "commit": _extract_short_commit(tag, str(rel.get("body") or "")),
+        "date": _format_iso_date(str(rel.get("published_at") or rel.get("created_at") or "")),
+        "version": get_version(),
+        "apk_url": str(asset.get("browser_download_url") or ""),
+        "apk_name": str(asset.get("name") or "android-release.apk"),
+        "apk_size": int(asset.get("size") or 0),
+      }
+      ver_match = re.search(r'\bv?(\d+\.\d+\.\d+)\b', info["name"])
+      if ver_match:
+        info["version"] = ver_match.group(1)
+
+      if fallback is None:
+        fallback = info
+      if matched is None and (
+        branch == target
+        or tag == target
+        or tag.startswith(f"{target}-")
+      ):
+        matched = info
+
+    self.available_branches = branches
+    self.latest_release = matched or (fallback if target == DEFAULT_RELEASE_BRANCH else None)
+    if self.latest_release:
+      cloudlog.info(
+        f"android updater: latest={self.latest_release['tag_name']} "
+        f"newer={self.update_available} ready={self.update_ready}"
+      )
+    else:
+      cloudlog.info(f"android updater: no APK releases found for branch {target}")
+
+  def fetch_update(self) -> None:
+    if not self.latest_release:
+      self.check_for_update()
+    if not self.latest_release or not self.latest_release.get("apk_url"):
+      raise RuntimeError("No downloadable APK release found")
+
+    if self._is_downloaded(self.latest_release):
+      self.params.put("UpdaterApkPath", self.apk_path)
+      self.params.put_bool("UpdateAvailable", True)
+      return
+
+    os.makedirs(self.updates_dir, exist_ok=True)
+    tmp_path = self.apk_path + ".tmp"
+    apk_url = self.latest_release["apk_url"]
+    expected_size = int(self.latest_release.get("apk_size") or 0)
+
+    self.params.put("UpdaterState", "downloading... 0%")
+    self.params.put_bool("UpdateAvailable", False)
+
+    req = urllib.request.Request(
+      apk_url,
+      headers={"User-Agent": "flowpilot-android-updater"},
+    )
+    downloaded = 0
+    last_pct = -1
+    with urllib.request.urlopen(req, timeout=60, context=self.ssl_ctx) as resp:
+      total = expected_size or int(resp.headers.get("Content-Length") or 0)
+      with open(tmp_path, "wb") as f:
+        while True:
+          chunk = resp.read(128 * 1024)
+          if not chunk:
+            break
+          f.write(chunk)
+          downloaded += len(chunk)
+          if total > 0:
+            pct = min(99, int(downloaded * 100 / total))
+            if pct >= last_pct + 2:
+              last_pct = pct
+              self.params.put("UpdaterState", f"downloading... {pct}%")
+
+    if expected_size > 0 and downloaded != expected_size:
+      os.unlink(tmp_path)
+      raise RuntimeError(f"APK size mismatch: got {downloaded}, expected {expected_size}")
+
+    with open(tmp_path, "rb") as f:
+      if f.read(4) != b"PK\x03\x04":
+        os.unlink(tmp_path)
+        raise RuntimeError("Downloaded file is not a valid APK archive")
+
+    os.replace(tmp_path, self.apk_path)
+    with open(self.meta_path, "w", encoding="utf-8") as f:
+      json.dump(
+        {
+          "tag_name": self.latest_release.get("tag_name", ""),
+          "apk_name": self.latest_release.get("apk_name", ""),
+          "size": downloaded,
+        },
+        f,
+      )
+    self.params.put("UpdaterApkPath", self.apk_path)
+    self.params.put_bool("UpdateAvailable", True)
+    cloudlog.info(f"android updater: downloaded {self.apk_path} ({downloaded} bytes)")
+
+
+def main_android() -> None:
+  params = Params()
+  updater = AndroidUpdater()
+  update_failed_count = 0
+  exception: Optional[str] = None
+
+  lock_path = os.path.join(BASEDIR, ".updater.lock")
+  lock_fd = open(lock_path, "w")
+  try:
+    fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+  except OSError as e:
+    raise RuntimeError("couldn't get updater lock; is another instance running?") from e
+
+  if not params.get("InstallDate"):
+    params.put("InstallDate", datetime.datetime.utcnow().isoformat().encode("utf8"))
+
+  wait_helper = WaitTimeHelper()
+  wait_helper.only_check_for_update = True
+
+  # Publish current version info right away so Settings -> Software shows version immediately
+  params.put("UpdaterState", "idle")
+  updater.set_params(False, 0, None)
+
+  while True:
+    wait_helper.ready_event.clear()
+    req = (params.get("UpdaterRequest", encoding="utf-8") or "").strip().lower()
+    if req:
+      params.remove("UpdaterRequest")
+      if req == "download":
+        wait_helper.only_check_for_update = False
+      elif req == "check":
+        wait_helper.only_check_for_update = True
+
+    try:
+      update_failed_count += 1
+      params.put("UpdaterState", "checking...")
+      updater.check_for_update()
+
+      if not wait_helper.only_check_for_update and updater.update_available:
+        updater.fetch_update()
+
+      update_failed_count = 0
+      exception = None
+    except Exception as e:
+      cloudlog.warning(f"android updater check/download failed: {e}")
+      exception = str(e)
+
+    try:
+      params.put("UpdaterState", "idle")
+      updater.set_params(update_failed_count == 0, update_failed_count, exception)
+    except Exception:
+      cloudlog.exception("android updater failed setting params")
+
+    wait_helper.only_check_for_update = True
+    sleep_s = 10 * 60 if update_failed_count > 0 else 6 * 60 * 60
+    deadline = time.monotonic() + sleep_s
+    while time.monotonic() < deadline:
+      if wait_helper.ready_event.is_set():
+        break
+      pending = (params.get("UpdaterRequest", encoding="utf-8") or "").strip().lower()
+      if pending in ("check", "download"):
+        break
+      wait_helper.sleep(0.5)
+
+
 def main() -> None:
+  if ANDROID:
+    main_android()
+    return
+
   params = Params()
 
   updater = Updater()

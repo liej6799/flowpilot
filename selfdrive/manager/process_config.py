@@ -93,7 +93,7 @@ procs = [
                 auto_restart=ANDROID, heartbeat_service="deviceState", hang_timeout_s=12.0,
                 startup_grace_s=15.0),
   PythonProcess("tombstoned", "selfdrive.tombstoned", always_run, enabled=(not ANDROID and not PC)),
-  PythonProcess("updated", "selfdrive.updated", only_offroad, enabled=(not ANDROID and not PC)),
+  PythonProcess("updated", "selfdrive.updated", only_offroad, enabled=(ANDROID or not PC), auto_restart=ANDROID),
   PythonProcess("uploader", "selfdrive.loggerd.uploader", only_offroad, enabled=not ANDROID),
   # PythonProcess("statsd", "selfdrive.statsd", offroad=True),
 

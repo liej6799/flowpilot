@@ -14,6 +14,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.AssetManager;
 import android.hardware.usb.UsbManager;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Process;
@@ -25,6 +26,9 @@ import android.util.Log;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.Toast;
+
+import androidx.core.content.FileProvider;
 
 import org.acra.ACRA;
 import org.acra.ErrorReporter;
@@ -234,6 +238,14 @@ public class AndroidLauncher extends QtActivity {
                         modelRunning = false;
                     }
 
+                    if (params.existsAndCompare("UpdaterInstallRequested", true)) {
+                        params.putBool("UpdaterInstallRequested", false);
+                        String apkPath = params.getString("UpdaterApkPath");
+                        if (apkPath != null && !apkPath.isEmpty()) {
+                            runOnUiThread(() -> installUpdateApk(apkPath));
+                        }
+                    }
+
                     Thread.sleep(200);
                 }
             } catch (InterruptedException ignored) {
@@ -242,6 +254,32 @@ public class AndroidLauncher extends QtActivity {
             }
         }, "FlowpilotServices");
         servicesThread.start();
+    }
+
+    private void installUpdateApk(String apkPath) {
+        try {
+            File apkFile = new File(apkPath);
+            if (!apkFile.exists() || apkFile.length() == 0) {
+                Toast.makeText(this, "Update APK not found", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !getPackageManager().canRequestPackageInstalls()) {
+                Toast.makeText(this, "Allow Flowpilot to install unknown apps, then tap INSTALL again", Toast.LENGTH_LONG).show();
+                Intent permIntent = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName()));
+                permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(permIntent);
+                return;
+            }
+            Uri apkUri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", apkFile);
+            Intent installIntent = new Intent(Intent.ACTION_VIEW);
+            installIntent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            installIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(installIntent);
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to launch APK installer for " + apkPath, t);
+            Toast.makeText(this, "Failed to start update installer: " + t.getMessage(), Toast.LENGTH_LONG).show();
+        }
     }
 
     private void applyFullscreenFlags() {

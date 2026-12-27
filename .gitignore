@@ -131,3 +131,4 @@ devlog.txt
 log.txt
 android/debug
 swig
+common/build_info.json

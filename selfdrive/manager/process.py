@@ -22,7 +22,7 @@ from openpilot.common.params import Params
 from openpilot.common.realtime import set_android_background_affinity
 from openpilot.common.swaglog import cloudlog
 
-ANDROID_BG_PROCS = {"thermald", "deleter", "logmessaged", "keyvald", "torqued", "calibrationd"}
+ANDROID_BG_PROCS = {"thermald", "deleter", "logmessaged", "keyvald", "torqued", "calibrationd", "updated"}
 
 WATCHDOG_FN = "/dev/shm/wd_"
 ENABLE_WATCHDOG = os.getenv("NO_WATCHDOG") is None

@@ -1,53 +1,146 @@
 #!/bin/bash
+set -euo pipefail
 
-source ~/.venv/bin/activate
+source "$HOME/.venv/bin/activate"
+
+NDK_DIR="${ANDROID_NDK_HOME:-$HOME/.buildozer/android/platform/android-ndk-r28c}"
+NDK_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+QT_ROOT="${QT_ANDROID_ROOT:-/opt/qt/5.15.2/android}"
+JOBS="${BUILD_JOBS:-$(nproc)}"
+
+generate_build_info() {
+  echo "Generating common/build_info.json..."
+  python3 - <<'PY'
+import json
+import os
+import subprocess
+
+def git(args, default=""):
+  try:
+    return subprocess.check_output(["git"] + args, encoding="utf-8").strip()
+  except Exception:
+    return default
+
+with open("common/version.h", "r", encoding="utf-8") as f:
+  version = f.read().split('"')[1].strip()
+
+commit = os.environ.get("GITHUB_SHA") or git(["rev-parse", "HEAD"])
+branch = os.environ.get("RELEASE_BRANCH") or os.environ.get("GITHUB_REF_NAME") or git(["rev-parse", "--abbrev-ref", "HEAD"]) or "release-legacy"
+commit_date = git(["show", "--no-patch", "--format=%ct %ci", "HEAD"])
+repo = os.environ.get("RELEASE_REPO") or os.environ.get("GITHUB_REPOSITORY") or "liej6799/flowpilot"
+release_tag = os.environ.get("RELEASE_TAG") or ""
+notes = git(["log", "-1", "--pretty=%s"])
+
+info = {
+  "version": version,
+  "branch": branch,
+  "commit": commit,
+  "commit_date": commit_date,
+  "repo": repo,
+  "release_tag": release_tag,
+  "notes": notes,
+}
+with open("common/build_info.json", "w", encoding="utf-8") as f:
+  json.dump(info, f, indent=2)
+print(json.dumps(info, indent=2))
+PY
+}
+
+copy_qt_libs() {
+  echo "Copying Qt5 Android arm64-v8a libraries from $QT_ROOT..."
+  mkdir -p android/libs/arm64-v8a
+  for lib in \
+    libQt5AndroidExtras_arm64-v8a.so \
+    libQt5Concurrent_arm64-v8a.so \
+    libQt5Core_arm64-v8a.so \
+    libQt5Gui_arm64-v8a.so \
+    libQt5Network_arm64-v8a.so \
+    libQt5OpenGL_arm64-v8a.so \
+    libQt5Svg_arm64-v8a.so \
+    libQt5Widgets_arm64-v8a.so \
+    libQt5Xml_arm64-v8a.so; do
+    cp -f "$QT_ROOT/lib/$lib" android/libs/arm64-v8a/
+  done
+
+  for plugin in \
+    plugins/bearer/libplugins_bearer_qandroidbearer_arm64-v8a.so \
+    plugins/iconengines/libplugins_iconengines_qsvgicon_arm64-v8a.so \
+    plugins/imageformats/libplugins_imageformats_qgif_arm64-v8a.so \
+    plugins/imageformats/libplugins_imageformats_qjpeg_arm64-v8a.so \
+    plugins/imageformats/libplugins_imageformats_qsvg_arm64-v8a.so \
+    plugins/imageformats/libplugins_imageformats_qwebp_arm64-v8a.so \
+    plugins/platforms/libplugins_platforms_qtforandroid_arm64-v8a.so \
+    plugins/styles/libplugins_styles_qandroidstyle_arm64-v8a.so; do
+    cp -f "$QT_ROOT/$plugin" android/libs/arm64-v8a/
+  done
+}
 
 # Function to build flowy
 build_flowy() {
   echo "Building flowy..."
-  cd flowy
-  CI=1 buildozer android debug
-  cd -
+  generate_build_info
+  (
+    cd flowy
+    CI=1 buildozer android debug
+  )
 
-  cp flowy/bin/openpilot-0.1-arm64-v8a-debug.aar android/libs
+  mkdir -p android/libs
+  cp -f flowy/bin/openpilot-0.1-arm64-v8a-debug.aar android/libs/
 }
 
 # Function to build with scons
 build_scons() {
-  echo "Building with scons..."
+  echo "Building native libs and openpilot with scons..."
+  mkdir -p android/libs/arm64-v8a
+
   ## libusb
-  ~/.buildozer/android/platform/android-ndk-r28c/ndk-build -C third_party/libusb/android/jni USE_PC_NAME=1
+  "$NDK_DIR/ndk-build" -C third_party/libusb/android/jni USE_PC_NAME=1 -j"$JOBS"
+
   ## libjson11
-  ~/.buildozer/android/platform/android-ndk-r28c/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang++ -shared third_party/json11/json11.cpp -fPIC -O3 -o third_party/json11/libjson11.so
+  "$NDK_BIN/aarch64-linux-android30-clang++" -shared third_party/json11/json11.cpp -fPIC -O3 -o third_party/json11/libjson11.so
+
   ## liblmdb
-  cd third_party/lmdb
-  make
-  cd -
+  (
+    cd third_party/lmdb
+    make CC="$NDK_BIN/clang --target=aarch64-linux-android31" AR="$NDK_BIN/llvm-ar" liblmdb.so
+  )
 
-  # Build openpilot
-  scons .
+  # Build openpilot (native libs, Cython extensions, Qt UI, Panda firmware)
+  QT_ANDROID_ROOT="$QT_ROOT" scons -j"$JOBS" .
 
-  # Move libs
-  cp third_party/libusb/android/libs/arm64-v8a/libusb-1.0.so android/libs/arm64-v8a
-  cp third_party/lmdb/liblmdb.so android/libs/arm64-v8a
-  cp third_party/json11/libjson11.so android/libs/arm64-v8a
-  cp wrappers/libpandaflash.so android/libs/arm64-v8a
-  cp cereal/libmessaging.so android/libs/arm64-v8a
-  cp selfdrive/hybrid_modeld/libhybrid_modeld.so android/libs/arm64-v8a
-  cp selfdrive/ui/libflowpilot_ui_arm64-v8a.so android/libs/arm64-v8a
-  cp third_party/snpe/arm64-v8a/libSNPE.so android/libs/arm64-v8a
-  cp selfdrive/boardd/libpandad.so android/libs/arm64-v8a
+  # Copy native & Qt libs into android/libs/arm64-v8a
+  cp -f third_party/libusb/android/libs/arm64-v8a/libusb-1.0.so android/libs/arm64-v8a/
+  cp -f third_party/lmdb/liblmdb.so android/libs/arm64-v8a/
+  cp -f third_party/json11/libjson11.so android/libs/arm64-v8a/
+  cp -f wrappers/libpandaflash.so android/libs/arm64-v8a/
+  cp -f cereal/libmessaging.so android/libs/arm64-v8a/
+  cp -f system/camerad/libcamerad.so android/libs/arm64-v8a/
+  cp -f selfdrive/hybrid_modeld/libhybrid_modeld.so android/libs/arm64-v8a/
+  cp -f selfdrive/ui/libflowpilot_ui_arm64-v8a.so android/libs/arm64-v8a/
+  cp -f third_party/snpe/arm64-v8a/libSNPE.so android/libs/arm64-v8a/
+  cp -f selfdrive/boardd/libpandad.so android/libs/arm64-v8a/
+  copy_qt_libs
 }
 
 # Function to build the app
 build_app() {
-  echo "Building the app..."
-  ANDROID_HOME="$HOME/.buildozer/android/platform/android-sdk" ./gradlew assembleRelease
+  echo "Building the Android release APK..."
+  ANDROID_HOME="${ANDROID_HOME:-$HOME/.buildozer/android/platform/android-sdk}" \
+  QT_ANDROID_ROOT="$QT_ROOT" \
+  ./gradlew :android:assembleRelease \
+    -x lintVitalRelease \
+    -x lintVitalAnalyzeRelease \
+    -x lintVitalReportRelease
 }
 
 # Function to build everything
 build_full() {
   echo "Building everything..."
+
+  # On a clean checkout, bootstrap p4a recipes first so SCons has NDK + capnp/zmq/python3/acados/openssl headers & libs
+  if [ ! -d "flowy/.buildozer/android/platform/build-arm64-v8a/build/libs_collections/openpilot/arm64-v8a" ]; then
+    build_flowy
+  fi
 
   build_scons
   build_flowy
@@ -58,21 +151,13 @@ run() {
   "$@"
 }
 
-# The first build will be slow as we're building a Python environment
-if [ ! -d "flowy/.buildozer" ]; then
-  build_flowy
-fi
-
-build_target="$1"
-shift
-
-# Check if an argument is provided
+build_target="${1:-}"
 if [ -z "$build_target" ]; then
-  echo "Usage: $0 {full|scons|flowy|app}"
+  echo "Usage: $0 {full|scons|flowy|app|run}"
   exit 1
 fi
+shift
 
-# Call the appropriate function based on the argument
 case "$build_target" in
   full)
     build_full
@@ -90,8 +175,8 @@ case "$build_target" in
     run "$@"
     ;;
   *)
-    echo "Invalid argument: $1"
-    echo "Usage: $0 {full|scons|flowy|app}"
+    echo "Invalid argument: $build_target"
+    echo "Usage: $0 {full|scons|flowy|app|run}"
     exit 1
     ;;
 esac

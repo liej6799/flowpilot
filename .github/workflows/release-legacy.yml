@@ -130,7 +130,7 @@ jobs:
           path: ~/.buildozer/android/platform
           key: buildozer-platform-ndk28c-v2
 
-      - name: Prepare Android SDK (31/34 + build-tools 34.0.0) for Buildozer
+      - name: Prepare Android SDK (31/34 + build-tools 34/35) for Buildozer
         run: |
           SDK_DIR="$HOME/.buildozer/android/platform/android-sdk"
           mkdir -p "$SDK_DIR"
@@ -141,10 +141,11 @@ jobs:
           ln -sfn "$SDK_DIR/cmdline-tools/latest" "$SDK_DIR/tools"
           SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null || true
-          if [ ! -d "$SDK_DIR/build-tools/34.0.0" ] || [ ! -d "$SDK_DIR/platforms/android-31" ] || [ ! -d "$SDK_DIR/platforms/android-34" ]; then
+          if [ ! -d "$SDK_DIR/build-tools/34.0.0" ] || [ ! -d "$SDK_DIR/build-tools/35.0.0" ] || [ ! -d "$SDK_DIR/platforms/android-31" ] || [ ! -d "$SDK_DIR/platforms/android-34" ]; then
             "$SDKMANAGER" --sdk_root="$SDK_DIR" \
               "platform-tools" \
               "build-tools;34.0.0" \
+              "build-tools;35.0.0" \
               "platforms;android-31" \
               "platforms;android-34"
           fi
@@ -220,7 +221,6 @@ jobs:
 
       - name: Build native libs, Panda firmware, p4a AAR, and release APK
         env:
-          ANDROID_HOME: /usr/local/lib/android/sdk
           RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
           RELEASE_BRANCH: ${{ github.ref_name }}
           RELEASE_REPO: ${{ github.repository }}

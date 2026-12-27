@@ -80,6 +80,8 @@ build_flowy() {
   echo "Building flowy..."
   generate_build_info
   (
+    unset ANDROID_SDK_ROOT ANDROID_NDK_HOME ANDROID_NDK_ROOT ANDROID_NDK_LATEST_HOME
+    export ANDROID_HOME="$HOME/.buildozer/android/platform/android-sdk"
     cd flowy
     CI=1 buildozer android debug
   )
@@ -125,12 +127,15 @@ build_scons() {
 # Function to build the app
 build_app() {
   echo "Building the Android release APK..."
-  ANDROID_HOME="${ANDROID_HOME:-$HOME/.buildozer/android/platform/android-sdk}" \
-  QT_ANDROID_ROOT="$QT_ROOT" \
-  ./gradlew :android:assembleRelease \
-    -x lintVitalRelease \
-    -x lintVitalAnalyzeRelease \
-    -x lintVitalReportRelease
+  (
+    unset ANDROID_SDK_ROOT
+    export ANDROID_HOME="${FLOWPILOT_ANDROID_HOME:-$HOME/.buildozer/android/platform/android-sdk}"
+    export QT_ANDROID_ROOT="$QT_ROOT"
+    ./gradlew :android:assembleRelease \
+      -x lintVitalRelease \
+      -x lintVitalAnalyzeRelease \
+      -x lintVitalReportRelease
+  )
 }
 
 # Function to build everything

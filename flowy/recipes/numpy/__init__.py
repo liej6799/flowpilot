@@ -4,7 +4,7 @@ import shutil
 from pythonforandroid.recipe import Recipe
 from pythonforandroid.recipes.numpy import NumpyRecipe as UpstreamNumpyRecipe
 
-SITECUSTOMIZE_PY = '''"""Expose hostpython3 native-build extension modules and prerequisites to isolated cross-build venvs."""
+SITECUSTOMIZE_PY = '''"""Expose hostpython3 native-build extension modules to isolated cross-build venvs."""
 import os
 import sys
 
@@ -17,9 +17,12 @@ if os.path.isdir(_build_dir):
             if os.path.isdir(_ext_dir) and _ext_dir not in sys.path:
                 sys.path.insert(0, _ext_dir)
 
-_host_site = os.path.join(_hostpy_root, "native-build", "Lib", "site-packages")
-if os.path.isdir(_host_site) and _host_site not in sys.path:
-    sys.path.append(_host_site)
+# Only expose hostpython3's site-packages (e.g. Cython) inside `python -m build`
+# isolated build-env-* venvs so `python3 -m venv venv` + ensurepip still installs venv/bin/pip.
+if os.path.basename(sys.prefix).startswith("build-env-"):
+    _host_site = os.path.join(_hostpy_root, "native-build", "Lib", "site-packages")
+    if os.path.isdir(_host_site) and _host_site not in sys.path:
+        sys.path.append(_host_site)
 '''
 
 

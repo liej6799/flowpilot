@@ -4,21 +4,22 @@ import shutil
 from pythonforandroid.recipe import Recipe
 from pythonforandroid.recipes.numpy import NumpyRecipe as UpstreamNumpyRecipe
 
-SITECUSTOMIZE_PY = '''"""Expose hostpython3 native-build extension modules to isolated cross-build venvs."""
+SITECUSTOMIZE_PY = '''"""Expose hostpython3 native-build extension modules and prerequisites to isolated cross-build venvs."""
 import os
 import sys
 
-_build_dir = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "native-build",
-    "build",
-)
+_hostpy_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_build_dir = os.path.join(_hostpy_root, "native-build", "build")
 if os.path.isdir(_build_dir):
     for _entry in os.listdir(_build_dir):
         if _entry.startswith("lib."):
             _ext_dir = os.path.join(_build_dir, _entry)
             if os.path.isdir(_ext_dir) and _ext_dir not in sys.path:
                 sys.path.insert(0, _ext_dir)
+
+_host_site = os.path.join(_hostpy_root, "native-build", "Lib", "site-packages")
+if os.path.isdir(_host_site) and _host_site not in sys.path:
+    sys.path.append(_host_site)
 '''
 
 

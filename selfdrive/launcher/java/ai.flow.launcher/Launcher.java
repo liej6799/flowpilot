@@ -7,7 +7,6 @@ import ai.flow.common.utils;
 import ai.flow.modeld.*;
 import ai.flow.sensor.SensorInterface;
 import ai.flow.sensor.SensorManager;
-import ai.flow.sensor.camera.CameraManager;
 
 import java.util.HashMap;
 import java.util.Map;

@@ -171,6 +171,31 @@ jobs:
           restore-keys: |
             p4a-arm64-
 
+      - name: Configure Gradle Google Maven Central mirror (avoid HTTP 429)
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat > "$HOME/.gradle/init.d/maven-mirror.gradle" <<'GRADLE'
+          def mirrorUrl = "https://maven-central.storage-download.googleapis.com/maven2"
+          def rewriteMavenCentral = { repos ->
+              repos.all { repo ->
+                  if (repo instanceof org.gradle.api.artifacts.repositories.MavenArtifactRepository) {
+                      def u = repo.url.toString()
+                      if (u.startsWith("https://repo.maven.apache.org/maven2") || u.startsWith("https://repo1.maven.org/maven2")) {
+                          repo.setUrl(mirrorUrl)
+                      }
+                  }
+              }
+          }
+          settingsEvaluated { settings ->
+              rewriteMavenCentral(settings.pluginManagement.repositories)
+              rewriteMavenCentral(settings.dependencyResolutionManagement.repositories)
+          }
+          allprojects {
+              rewriteMavenCentral(buildscript.repositories)
+              rewriteMavenCentral(repositories)
+          }
+          GRADLE
+
       - name: Cache Gradle
         uses: actions/cache@v4
         with:

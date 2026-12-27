@@ -3,7 +3,7 @@ set -euo pipefail
 
 source "$HOME/.venv/bin/activate"
 
-NDK_DIR="${ANDROID_NDK_HOME:-$HOME/.buildozer/android/platform/android-ndk-r28c}"
+NDK_DIR="${FLOWPILOT_NDK_DIR:-$HOME/.buildozer/android/platform/android-ndk-r28c}"
 NDK_BIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
 QT_ROOT="${QT_ANDROID_ROOT:-/opt/qt/5.15.2/android}"
 JOBS="${BUILD_JOBS:-$(nproc)}"

@@ -73,6 +73,11 @@ jobs:
             zip \
             zlib1g-dev
 
+      - name: Build and install capnpc-java
+        run: |
+          make -C docker/capnproto-java -j"$(nproc)"
+          sudo make -C docker/capnproto-java install
+
       - name: Setup Python build venv (~/.venv)
         run: |
           python3 -m venv "$HOME/.venv"

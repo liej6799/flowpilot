@@ -63,6 +63,7 @@ jobs:
             libtool \
             libtool-bin \
             m4 \
+            ninja-build \
             patchelf \
             pkg-config \
             python3-venv \
@@ -102,9 +103,9 @@ jobs:
             psutil \
             toml
 
-      - name: Cache Qt 5.15.2 Android
+      - name: Restore Qt 5.15.2 Android cache
         id: cache-qt
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/qt/5.15.2/android
           key: qt-5.15.2-android-v1
@@ -115,8 +116,16 @@ jobs:
           mkdir -p "$HOME/qt"
           "$HOME/.venv/bin/aqt" install-qt linux android 5.15.2 android --outputdir "$HOME/qt"
 
-      - name: Cache Buildozer NDK/SDK platform
-        uses: actions/cache@v4
+      - name: Save Qt 5.15.2 Android cache
+        if: steps.cache-qt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/qt/5.15.2/android
+          key: qt-5.15.2-android-v1
+
+      - name: Restore Buildozer NDK/SDK platform cache
+        id: cache-platform
+        uses: actions/cache/restore@v4
         with:
           path: ~/.buildozer/android/platform
           key: buildozer-platform-ndk28c-v2
@@ -139,6 +148,18 @@ jobs:
               "platforms;android-31" \
               "platforms;android-34"
           fi
+          if [ ! -d "$HOME/.buildozer/android/platform/android-ndk-r28c" ]; then
+            curl -fsSL -o /tmp/android-ndk-r28c-linux.zip https://dl.google.com/android/repository/android-ndk-r28c-linux.zip
+            unzip -q /tmp/android-ndk-r28c-linux.zip -d "$HOME/.buildozer/android/platform"
+            rm -f /tmp/android-ndk-r28c-linux.zip
+          fi
+
+      - name: Save Buildozer NDK/SDK platform cache
+        if: steps.cache-platform.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.buildozer/android/platform
+          key: buildozer-platform-ndk28c-v2
 
       - name: Cache p4a compiled arm64-v8a recipes
         uses: actions/cache@v4

@@ -1,4 +1,5 @@
 from os.path import join
+import shutil
 
 from pythonforandroid.recipe import Recipe
 from pythonforandroid.recipes.numpy import NumpyRecipe as UpstreamNumpyRecipe
@@ -22,6 +23,12 @@ if os.path.isdir(_build_dir):
 
 
 class NumpyRecipe(UpstreamNumpyRecipe):
+    def get_recipe_env(self, arch, **kwargs):
+        env = super().get_recipe_env(arch, **kwargs)
+        system_ninja = shutil.which('ninja') or '/usr/bin/ninja'
+        env['NINJA'] = system_ninja
+        return env
+
     def build_arch(self, arch):
         hostpython_dir = Recipe.get_recipe('hostpython3', self.ctx).get_build_dir(arch.arch)
         sitecustomize_path = join(hostpython_dir, 'Lib', 'sitecustomize.py')

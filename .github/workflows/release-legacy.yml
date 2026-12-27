@@ -161,11 +161,12 @@ jobs:
           path: ~/.buildozer/android/platform
           key: buildozer-platform-ndk28c-v2
 
-      - name: Cache p4a compiled arm64-v8a recipes
-        uses: actions/cache@v4
+      - name: Restore p4a compiled arm64-v8a recipes cache
+        id: cache-p4a
+        uses: actions/cache/restore@v4
         with:
           path: flowy/.buildozer/android/platform/build-arm64-v8a
-          key: p4a-arm64-${{ hashFiles('flowy/buildozer.spec', 'flowy/recipes/**') }}-v1
+          key: p4a-arm64-${{ hashFiles('flowy/buildozer.spec', 'flowy/recipes/**') }}-v2
           restore-keys: |
             p4a-arm64-
 
@@ -201,6 +202,22 @@ jobs:
             echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
           fi
 
+      - name: Bootstrap p4a arm64-v8a Python/C++ recipes
+        if: steps.cache-p4a.outputs.cache-hit != 'true'
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          RELEASE_BRANCH: ${{ github.ref_name }}
+          RELEASE_REPO: ${{ github.repository }}
+        run: |
+          bash scripts/build.sh flowy
+
+      - name: Save p4a compiled arm64-v8a recipes cache
+        if: steps.cache-p4a.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: flowy/.buildozer/android/platform/build-arm64-v8a
+          key: p4a-arm64-${{ hashFiles('flowy/buildozer.spec', 'flowy/recipes/**') }}-v2
+
       - name: Build native libs, Panda firmware, p4a AAR, and release APK
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
@@ -213,7 +230,9 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           export QT_ANDROID_ROOT="$HOME/qt/5.15.2/android"
-          bash scripts/build.sh full
+          bash scripts/build.sh scons
+          bash scripts/build.sh flowy
+          bash scripts/build.sh app
           mkdir -p dist
           cp -f android/build/outputs/apk/release/android-release.apk "dist/flowpilot-${RELEASE_TAG}-release.apk"
           ls -lh "dist/flowpilot-${RELEASE_TAG}-release.apk"

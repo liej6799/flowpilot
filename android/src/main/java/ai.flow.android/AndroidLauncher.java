@@ -241,9 +241,12 @@ public class AndroidLauncher extends QtActivity {
                     if (params.existsAndCompare("UpdaterInstallRequested", true)) {
                         params.putBool("UpdaterInstallRequested", false);
                         String apkPath = params.getString("UpdaterApkPath");
-                        if (apkPath != null && !apkPath.isEmpty()) {
-                            runOnUiThread(() -> installUpdateApk(apkPath));
+                        if (apkPath == null || apkPath.isEmpty()) {
+                            apkPath = new File(getFilesDir(), "updates/flowpilot-update.apk").getAbsolutePath();
                         }
+                        final String targetApkPath = apkPath;
+                        Log.i(TAG, "UpdaterInstallRequested received, launching installer for " + targetApkPath);
+                        runOnUiThread(() -> installUpdateApk(targetApkPath));
                     }
 
                     Thread.sleep(200);

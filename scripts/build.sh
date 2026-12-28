@@ -117,6 +117,8 @@ build_scons() {
   cp -f wrappers/libpandaflash.so android/libs/arm64-v8a/
   cp -f cereal/libmessaging.so android/libs/arm64-v8a/
   cp -f system/camerad/libcamerad.so android/libs/arm64-v8a/
+  cp -f system/sensord/libsensord.so android/libs/arm64-v8a/
+  cp -f selfdrive/locationd/liblocationd.so android/libs/arm64-v8a/
   cp -f selfdrive/hybrid_modeld/libhybrid_modeld.so android/libs/arm64-v8a/
   cp -f selfdrive/ui/libflowpilot_ui_arm64-v8a.so android/libs/arm64-v8a/
   cp -f third_party/snpe/arm64-v8a/libSNPE.so android/libs/arm64-v8a/

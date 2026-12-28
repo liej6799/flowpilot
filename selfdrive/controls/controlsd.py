@@ -95,7 +95,7 @@ class Controls:
       if SIMULATION:
         ignore += ['driverCameraState', 'managerState']
       if ANDROID:
-        android_ignored = ['driverMonitoringState', 'liveLocationKalman', 'liveParameters', 'liveTorqueParameters']
+        android_ignored = ['driverMonitoringState']
         ignore += android_ignored
         ignore_freq += android_ignored
       self.sm = messaging.SubMaster(['deviceState', 'pandaStates', 'peripheralState', 'modelV2', 'liveCalibration',

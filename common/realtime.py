@@ -97,11 +97,15 @@ def set_android_background_affinity() -> None:
 
 def config_realtime_process(cores: Union[int, List[int]], priority: int) -> None:
   gc.disable()
-  set_realtime_priority(priority)
   if ANDROID:
-    if ANDROID_BIG_CORES:
-      set_core_affinity(ANDROID_BIG_CORES)
+    if priority < 50:
+      set_android_background_affinity()
+    else:
+      set_realtime_priority(priority)
+      if ANDROID_BIG_CORES:
+        set_core_affinity(ANDROID_BIG_CORES)
   else:
+    set_realtime_priority(priority)
     c = cores if isinstance(cores, list) else [cores, ]
     set_core_affinity(c)
 

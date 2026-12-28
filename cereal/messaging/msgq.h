@@ -26,7 +26,8 @@ struct  msgq_header_t {
   uint64_t read_uids[NUM_READERS];
 #ifdef __ANDROID__
   uint32_t notify_seq;
-  uint32_t _pad_notify;
+  uint32_t single_waiters;
+  uint64_t multi_waiter_mask;
 #endif
 };
 
@@ -39,6 +40,8 @@ struct msgq_queue_t {
   std::atomic<uint64_t> *read_uids[NUM_READERS];
 #ifdef __ANDROID__
   std::atomic<uint32_t> *notify_seq;
+  std::atomic<uint32_t> *single_waiters;
+  std::atomic<uint64_t> *multi_waiter_mask;
 #endif
   char * mmap_p;
   char * data;

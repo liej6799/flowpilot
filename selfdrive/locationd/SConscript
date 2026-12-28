@@ -1,4 +1,60 @@
-Import('env', 'common', 'cereal', 'messaging', 'libkf', 'transformations')
+import os
+
+Import('env', 'common', 'cereal', 'messaging', 'transformations')
+
+if 'android' in str(env['CC']):
+  Import('envCython')
+
+  gen_dir = Dir('models/generated').abspath
+  live_cpp = File('models/generated/live.cpp')
+  live_h = File('models/generated/live.h')
+  live_const = File('models/generated/live_kf_constants.h')
+  car_cpp = File('models/generated/car.cpp')
+  car_h = File('models/generated/car.h')
+
+  if not os.path.exists(live_cpp.abspath) or not os.path.exists(live_const.abspath):
+    env.Command([live_cpp, live_h, live_const],
+                ['models/live_kf.py', 'models/constants.py', '#rednose/helpers/ekf_sym.py'],
+                f"mkdir -p {gen_dir} && python3 {File('models/live_kf.py').abspath} live {gen_dir}")
+  if not os.path.exists(car_cpp.abspath):
+    env.Command([car_cpp, car_h],
+                ['models/car_kf.py', 'models/constants.py', '#rednose/helpers/ekf_sym.py'],
+                f"mkdir -p {gen_dir} && python3 {File('models/car_kf.py').abspath} car {gen_dir}")
+
+  loc_env = env.Clone()
+  loc_env['CCFLAGS'] = [f for f in loc_env['CCFLAGS'] if f not in ('-Werror', '-g', '-O2')] + ['-O3', '-g0']
+  loc_env['CPPDEFINES'] = list(loc_env.get('CPPDEFINES', [])) + ['main=locationd_standalone_main']
+  loc_env['LINKFLAGS'] = list(loc_env['LINKFLAGS']) + ['-Wl,-soname,liblocationd.so']
+
+  loc_sources = [
+    'locationd.cc',
+    'models/live_kf.cc',
+    live_cpp,
+    '#rednose/helpers/common_ekf.cc',
+    '#rednose/helpers/ekf_sym.cc',
+    'android_locationd.cc',
+  ]
+  loc_libs = [cereal, 'messaging', common, 'capnp', 'kj', 'zmq', 'log', 'dl', 'm'] + transformations
+  libloc = loc_env.SharedLibrary('locationd', loc_sources, LIBS=loc_libs)
+  loc_env.Depends(libloc, [messaging, live_const])
+
+  # Cython EKF extension for paramsd (CarKalman), statically embedding car.cpp + common_ekf + ekf_sym
+  car_env = envCython.Clone()
+  car_env['CYTHONFLAGS'] = list(car_env.get('CYTHONFLAGS', [])) + ['-X', 'profile=False']
+  car_env['CCFLAGS'] = [f for f in car_env['CCFLAGS'] if f not in ('-Werror', '-g', '-O2')] + ['-O3', '-g0']
+  car_env.Prepend(CPPPATH=['#flowy/.buildozer/android/platform/build-arm64-v8a/build/python-installs/openpilot/arm64-v8a/numpy/_core/include'])
+  car_env['LINKFLAGS'] = list(car_env['LINKFLAGS']) + ['-Wl,--no-undefined']
+  car_libs = list(car_env['LIBS']) + [common, 'zmq', 'log', 'm']
+  ekf_pyx = car_env.Program('#rednose/helpers/ekf_sym_pyx.so',
+                            ['#rednose/helpers/ekf_sym_pyx.pyx',
+                             '#rednose/helpers/ekf_sym.cc',
+                             '#rednose/helpers/common_ekf.cc',
+                             car_cpp],
+                            LIBS=car_libs)
+  car_env.Depends(ekf_pyx, car_h)
+  Return()
+
+Import('libkf')
 
 loc_libs = [cereal, messaging, 'zmq', common, 'capnp', 'kj', 'pthread']
 

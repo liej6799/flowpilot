@@ -104,6 +104,7 @@ jobs:
             atomicwrites \
             smbus2 \
             pyzmq \
+            sympy \
             Jinja2 \
             psutil \
             toml

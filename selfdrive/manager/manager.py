@@ -189,6 +189,7 @@ def manager_thread() -> None:
     sm_services += [
       'controlsState', 'lateralPlan', 'radarState',
       'liveCalibration', 'liveTorqueParameters',
+      'liveLocationKalman', 'liveParameters',
       'can', 'modelV2', 'cameraOdometry', 'carState',
     ]
   sm = messaging.SubMaster(sm_services, poll='deviceState')

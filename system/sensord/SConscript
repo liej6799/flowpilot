@@ -1,0 +1,12 @@
+Import('env', 'cereal', 'messaging', 'common')
+
+if 'android' in str(env['CC']):
+  senv = env.Clone()
+  senv['CCFLAGS'] = [f for f in senv['CCFLAGS'] if f not in ('-Werror', '-g', '-O2')] + ['-O3', '-g0']
+  senv['LINKFLAGS'] = list(senv['LINKFLAGS']) + ['-Wl,-soname,libsensord.so']
+  sensord_libs = [
+    cereal, 'messaging', common,
+    'android', 'capnp', 'zmq', 'kj', 'log', 'dl',
+  ]
+  lib = senv.SharedLibrary('sensord', ['sensord_android.cc'], LIBS=sensord_libs)
+  senv.Depends(lib, messaging)

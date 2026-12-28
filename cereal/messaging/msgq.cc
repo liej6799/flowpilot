@@ -45,10 +45,25 @@ namespace {
 #define MSGQ_ALOGW(...) __android_log_print(ANDROID_LOG_WARN, "msgq_shm", __VA_ARGS__)
 #define MSGQ_ALOGE(...) __android_log_print(ANDROID_LOG_ERROR, "msgq_shm", __VA_ARGS__)
 
-struct GlobalNotify {
+static constexpr uint32_t MAX_MULTI_SLOTS = 64;
+
+struct alignas(64) NotifySlot {
   std::atomic<uint32_t> seq;
-  std::atomic<uint32_t> multi_waiters;
 };
+
+struct GlobalNotify {
+  NotifySlot slots[MAX_MULTI_SLOTS];
+};
+
+static_assert(sizeof(GlobalNotify) <= 4096, "GlobalNotify must fit in 4096-byte shm page");
+
+static inline uint32_t current_multi_slot() {
+  static thread_local uint32_t slot = []() {
+    uint64_t tid = static_cast<uint64_t>(syscall(SYS_gettid));
+    return static_cast<uint32_t>((tid * 2654435761ULL) >> 26) & (MAX_MULTI_SLOTS - 1);
+  }();
+  return slot;
+}
 
 struct ShmReq {
   uint64_t total_size;
@@ -495,6 +510,8 @@ int msgq_new_queue(msgq_queue_t * q, const char * path, size_t size){
   q->write_uid = reinterpret_cast<std::atomic<uint64_t>*>(&header->write_uid);
 #ifdef __ANDROID__
   q->notify_seq = reinterpret_cast<std::atomic<uint32_t>*>(&header->notify_seq);
+  q->single_waiters = reinterpret_cast<std::atomic<uint32_t>*>(&header->single_waiters);
+  q->multi_waiter_mask = reinterpret_cast<std::atomic<uint64_t>*>(&header->multi_waiter_mask);
 #endif
 
   for (size_t i = 0; i < NUM_READERS; i++){
@@ -671,14 +688,21 @@ int msgq_msg_send(msgq_msg_t * msg, msgq_queue_t *q){
   uint32_t new_ptr = ALIGN(write_pointer + msg->size + sizeof(int64_t));
   PACK64(*q->write_pointer, write_cycles, new_ptr);
 
-  // Notify readers
+  // Notify readers (only wake threads actually waiting on this specific queue)
 #ifdef __ANDROID__
-  q->notify_seq->fetch_add(1, std::memory_order_release);
-  futex_wake(q->notify_seq);
-  if (GlobalNotify *gn = AndroidShmBroker::instance().global_notify()) {
-    if (gn->multi_waiters.load(std::memory_order_acquire) > 0) {
-      gn->seq.fetch_add(1, std::memory_order_release);
-      futex_wake(&gn->seq);
+  if (q->single_waiters->exchange(0, std::memory_order_seq_cst) != 0) {
+    q->notify_seq->fetch_add(1, std::memory_order_release);
+    futex_wake(q->notify_seq);
+  }
+  uint64_t mask = q->multi_waiter_mask->exchange(0, std::memory_order_seq_cst);
+  if (mask != 0) {
+    if (GlobalNotify *gn = AndroidShmBroker::instance().global_notify()) {
+      while (mask != 0) {
+        int s = __builtin_ctzll(mask);
+        mask &= (mask - 1);
+        gn->slots[s].seq.fetch_add(1, std::memory_order_release);
+        futex_wake(&gn->slots[s].seq);
+      }
     }
   }
 #else
@@ -840,9 +864,8 @@ int msgq_poll(msgq_pollitem_t * items, size_t nitems, int timeout){
   }
 
   GlobalNotify *gn = (nitems > 1) ? AndroidShmBroker::instance().global_notify() : nullptr;
-  if (gn) {
-    gn->multi_waiters.fetch_add(1, std::memory_order_acq_rel);
-  }
+  const uint32_t slot = (gn != nullptr) ? current_multi_slot() : 0;
+  const uint64_t slot_bit = (gn != nullptr) ? (1ULL << slot) : 0;
 
   while (num == 0) {
     int64_t wait_ns = 100000000LL; // 100ms chunk when blocking indefinitely
@@ -857,6 +880,7 @@ int msgq_poll(msgq_pollitem_t * items, size_t nitems, int timeout){
     if (nitems == 1) {
       std::atomic<uint32_t> *seq_ptr = items[0].q->notify_seq;
       uint32_t seq = seq_ptr->load(std::memory_order_acquire);
+      items[0].q->single_waiters->exchange(1, std::memory_order_seq_cst);
       if (msgq_msg_ready(items[0].q)) {
         items[0].revents = 1;
         num = 1;
@@ -864,7 +888,11 @@ int msgq_poll(msgq_pollitem_t * items, size_t nitems, int timeout){
       }
       futex_wait(seq_ptr, seq, &rel_ts);
     } else if (gn) {
-      uint32_t gseq = gn->seq.load(std::memory_order_acquire);
+      std::atomic<uint32_t> *sseq_ptr = &gn->slots[slot].seq;
+      uint32_t sseq = sseq_ptr->load(std::memory_order_acquire);
+      for (size_t i = 0; i < nitems; i++) {
+        items[i].q->multi_waiter_mask->fetch_or(slot_bit, std::memory_order_seq_cst);
+      }
       for (size_t i = 0; i < nitems; i++) {
         if (items[i].revents == 0 && msgq_msg_ready(items[i].q)) {
           items[i].revents = 1;
@@ -872,7 +900,7 @@ int msgq_poll(msgq_pollitem_t * items, size_t nitems, int timeout){
         }
       }
       if (num > 0) break;
-      futex_wait(&gn->seq, gseq, &rel_ts);
+      futex_wait(sseq_ptr, sseq, &rel_ts);
     } else {
       struct timespec short_ts = { 0, std::min<long>(wait_ns, 2000000L) };
       nanosleep(&short_ts, nullptr);
@@ -891,9 +919,6 @@ int msgq_poll(msgq_pollitem_t * items, size_t nitems, int timeout){
     }
   }
 
-  if (gn) {
-    gn->multi_waiters.fetch_sub(1, std::memory_order_acq_rel);
-  }
   return num;
 #else
   int ms = (timeout == -1) ? 100 : timeout;

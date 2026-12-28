@@ -9,25 +9,34 @@ import ai.flow.hardware.HardwareManager;
 import ai.flow.launcher.Launcher;
 import ai.flow.modeld.ModelExecutor;
 import ai.flow.sensor.SensorInterface;
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.hardware.usb.UsbManager;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Looper;
 import android.os.Process;
 import android.provider.Settings;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.telephony.TelephonyManager;
 import android.util.Log;
+import android.view.Display;
+import android.view.Surface;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Toast;
 
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
 import org.acra.ACRA;
@@ -57,6 +66,98 @@ public class AndroidLauncher extends QtActivity {
     private ModelExecutor modelExecutor;
     private volatile boolean running = true;
     private Thread servicesThread;
+    private LocationManager locationManager;
+    private LocationListener gpsListener;
+    private static volatile boolean nativeEstimatorsLoaded = false;
+
+    private static native void nativeStartSensord(int rotation);
+    private static native void nativeStopSensord();
+    private static native void nativeStartLocationd();
+    private static native void nativeStopLocationd();
+    private static native void nativePublishGps(
+            double lat, double lon, double alt,
+            float speed, float bearingDeg,
+            float accuracy, float verticalAccuracy,
+            float speedAccuracy, float bearingAccuracyDeg,
+            long unixTimestampMillis);
+
+    private static void ensureNativeEstimatorsLoaded() {
+        if (nativeEstimatorsLoaded) return;
+        try {
+            System.loadLibrary("messaging");
+            System.loadLibrary("sensord");
+            System.loadLibrary("locationd");
+            nativeEstimatorsLoaded = true;
+            Log.i(TAG, "Loaded native libsensord.so and liblocationd.so");
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to load native sensord/locationd libraries", t);
+        }
+    }
+
+    private int getCurrentDisplayRotation() {
+        try {
+            WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+            Display d = wm != null ? wm.getDefaultDisplay() : null;
+            if (d != null) return d.getRotation();
+        } catch (Throwable ignored) {
+        }
+        return Surface.ROTATION_90;
+    }
+
+    @SuppressLint("MissingPermission")
+    private void startPhoneGps() {
+        if (!nativeEstimatorsLoaded) return;
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        runOnUiThread(() -> {
+            try {
+                if (locationManager == null) {
+                    locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+                }
+                if (locationManager == null || gpsListener != null) return;
+                gpsListener = new LocationListener() {
+                    @Override
+                    public void onLocationChanged(Location loc) {
+                        if (loc == null) return;
+                        float vAcc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasVerticalAccuracy()
+                                ? loc.getVerticalAccuracyMeters() : 10.0f;
+                        float sAcc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasSpeedAccuracy()
+                                ? loc.getSpeedAccuracyMetersPerSecond() : 1.0f;
+                        float bAcc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasBearingAccuracy()
+                                ? loc.getBearingAccuracyDegrees() : 10.0f;
+                        nativePublishGps(
+                                loc.getLatitude(), loc.getLongitude(), loc.getAltitude(),
+                                loc.getSpeed(), loc.getBearing(),
+                                loc.getAccuracy(), vAcc, sAcc, bAcc, loc.getTime());
+                    }
+                    @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+                    @Override public void onProviderEnabled(String provider) {}
+                    @Override public void onProviderDisabled(String provider) {}
+                };
+                if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    locationManager.requestLocationUpdates(
+                            LocationManager.GPS_PROVIDER, 1000L, 0.0f, gpsListener, Looper.getMainLooper());
+                    Log.i(TAG, "Subscribed to Android GPS_PROVIDER for locationd");
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "Unable to subscribe to Android GPS", t);
+            }
+        });
+    }
+
+    private void stopPhoneGps() {
+        runOnUiThread(() -> {
+            try {
+                if (locationManager != null && gpsListener != null) {
+                    locationManager.removeUpdates(gpsListener);
+                    gpsListener = null;
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
 
     private static void extractAssetTree(AssetManager assets, String assetPath, File dst) throws IOException {
         String[] children = assets.list(assetPath);
@@ -210,6 +311,7 @@ public class AndroidLauncher extends QtActivity {
 
                 boolean cameraRunning = false;
                 boolean modelRunning = false;
+                boolean estimatorsRunning = false;
                 while (running) {
                     boolean isOnroad = params.existsAndCompare("IsOnroad", true);
                     boolean isDriverView = params.existsAndCompare("IsDriverViewEnabled", true);
@@ -221,6 +323,23 @@ public class AndroidLauncher extends QtActivity {
                     } else if (!needCamera && cameraRunning) {
                         cameraManager.stop();
                         cameraRunning = false;
+                    }
+
+                    if (isOnroad && !estimatorsRunning) {
+                        ensureNativeEstimatorsLoaded();
+                        if (nativeEstimatorsLoaded) {
+                            nativeStartSensord(getCurrentDisplayRotation());
+                            nativeStartLocationd();
+                            startPhoneGps();
+                            estimatorsRunning = true;
+                        }
+                    } else if (!isOnroad && estimatorsRunning) {
+                        stopPhoneGps();
+                        if (nativeEstimatorsLoaded) {
+                            nativeStopLocationd();
+                            nativeStopSensord();
+                        }
+                        estimatorsRunning = false;
                     }
 
                     if (isOnroad && !modelRunning) {
@@ -316,6 +435,14 @@ public class AndroidLauncher extends QtActivity {
     @Override
     protected void onDestroy() {
         running = false;
+        stopPhoneGps();
+        if (nativeEstimatorsLoaded) {
+            try {
+                nativeStopLocationd();
+                nativeStopSensord();
+            } catch (Throwable ignored) {
+            }
+        }
         if (launcher != null) {
             try {
                 launcher.dispose();

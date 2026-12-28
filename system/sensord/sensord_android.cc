@@ -287,6 +287,11 @@ Java_ai_flow_android_AndroidLauncher_nativeStartSensord(JNIEnv *, jclass, jint r
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_ai_flow_android_AndroidLauncher_nativeSetDisplayRotation(JNIEnv *, jclass, jint rotation) {
+  g_display_rotation.store(rotation, std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_ai_flow_android_AndroidLauncher_nativeStopSensord(JNIEnv *, jclass) {
   std::lock_guard<std::mutex> lk(g_mtx);
   if (!g_running.load()) {

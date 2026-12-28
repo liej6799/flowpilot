@@ -71,6 +71,7 @@ public class AndroidLauncher extends QtActivity {
     private static volatile boolean nativeEstimatorsLoaded = false;
 
     private static native void nativeStartSensord(int rotation);
+    private static native void nativeSetDisplayRotation(int rotation);
     private static native void nativeStopSensord();
     private static native void nativeStartLocationd();
     private static native void nativeStopLocationd();
@@ -312,12 +313,23 @@ public class AndroidLauncher extends QtActivity {
                 boolean cameraRunning = false;
                 boolean modelRunning = false;
                 boolean estimatorsRunning = false;
+                int lastDisplayRotation = -1;
                 while (running) {
+                    int displayRot = getCurrentDisplayRotation();
+                    if (displayRot != lastDisplayRotation) {
+                        lastDisplayRotation = displayRot;
+                        cameraManager.setDisplayRotation(displayRot);
+                        if (nativeEstimatorsLoaded) {
+                            nativeSetDisplayRotation(displayRot);
+                        }
+                    }
+
                     boolean isOnroad = params.existsAndCompare("IsOnroad", true);
                     boolean isDriverView = params.existsAndCompare("IsDriverViewEnabled", true);
                     boolean needCamera = isOnroad || isDriverView;
 
                     if (needCamera && !cameraRunning) {
+                        cameraManager.setDisplayRotation(displayRot);
                         cameraManager.start();
                         cameraRunning = true;
                     } else if (!needCamera && cameraRunning) {
@@ -328,7 +340,7 @@ public class AndroidLauncher extends QtActivity {
                     if (isOnroad && !estimatorsRunning) {
                         ensureNativeEstimatorsLoaded();
                         if (nativeEstimatorsLoaded) {
-                            nativeStartSensord(getCurrentDisplayRotation());
+                            nativeStartSensord(displayRot);
                             nativeStartLocationd();
                             startPhoneGps();
                             estimatorsRunning = true;

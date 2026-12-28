@@ -31,6 +31,7 @@ public class CameraHandler implements SensorInterface {
     private static native boolean nativeStart(String cameraId, int width, int height, int targetFps);
     private static native void nativeStop();
     private static native void nativeSetModelEnabled(boolean enabled);
+    private static native void nativeSetDisplayRotation(int rotation);
     private static native void nativeDispose();
 
     public CameraHandler(Context context) {
@@ -51,6 +52,10 @@ public class CameraHandler implements SensorInterface {
 
     public void setModelEnabled(boolean enabled) {
         nativeSetModelEnabled(enabled);
+    }
+
+    public void setDisplayRotation(int rotation) {
+        nativeSetDisplayRotation(rotation);
     }
 
     @Override

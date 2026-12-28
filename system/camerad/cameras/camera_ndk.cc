@@ -301,6 +301,16 @@ public:
     }
   }
 
+  void set_display_rotation(int rotation) {
+    int prev = display_rotation_.exchange(rotation, std::memory_order_relaxed);
+    if (prev != rotation) {
+      int display_deg = (rotation == 3) ? 270 : 90;
+      bool rot180 = (((sensor_orientation_.load(std::memory_order_relaxed) - display_deg + 360) % 360) == 180);
+      ALOGI("Updated camera display rotation=%d (sensor_orientation=%d -> rotate_180=%d)",
+            rotation, sensor_orientation_.load(std::memory_order_relaxed), rot180 ? 1 : 0);
+    }
+  }
+
   void dispose() {
     stop();
     std::lock_guard<std::mutex> lock(lifecycle_mtx_);
@@ -620,6 +630,13 @@ private:
       min_focus_distance = min_focus_entry.data.f[0];
     }
 
+    ACameraMetadata_const_entry orient_entry;
+    if (ACameraMetadata_getConstEntry(chars, ACAMERA_SENSOR_ORIENTATION, &orient_entry) == ACAMERA_OK &&
+        orient_entry.count >= 1) {
+      sensor_orientation_.store(orient_entry.data.i32[0], std::memory_order_relaxed);
+      ALOGI("NDK camera %s sensor orientation: %d deg", camera_id.c_str(), orient_entry.data.i32[0]);
+    }
+
     ACameraMetadata_free(chars);
   }
 
@@ -761,69 +778,59 @@ private:
         push_intrinsics_if_available();
       }
 
-      // 1. Feed Qt UI CameraWidget VisionIPC ring buffer directly (~1ms)
-      if (!vision_fn_) {
-        vision_fn_ = resolve_symbol<VisionPushPlanesFn>(
-            "libflowpilot_ui_arm64-v8a.so", "android_visionipc_push_planes", vision_logged_);
-      }
-      if (vision_fn_) {
-        vision_fn_(y_data, u_data, v_data, width, height,
-                   y_row_stride, u_row_stride, u_pixel_stride, fid, ts_eof);
-      }
+      const int disp_rot = display_rotation_.load(std::memory_order_relaxed);
+      const int disp_deg = (disp_rot == 3) ? 270 : 90;
+      const bool rotate_180 =
+          (((sensor_orientation_.load(std::memory_order_relaxed) - disp_deg + 360) % 360) == 180);
 
-      // 2. Pack latest I420 frame and hand off to async SNPE GPU worker thread (~1ms, never blocks camera!)
-      if (model_enabled_.load(std::memory_order_acquire)) {
-        const size_t y_size = (size_t)width * (size_t)height;
-        const size_t uv_size = y_size / 4;
-        const size_t yuv_bytes = y_size + 2 * uv_size;
+      auto pack_i420_180 = [&](uint8_t *dst_y, uint8_t *dst_u, uint8_t *dst_v) {
         const int uv_width = width / 2;
         const int uv_height = height / 2;
 
-        if (staging_i420_.size() != yuv_bytes) {
-          staging_i420_.resize(yuv_bytes);
-        }
-        uint8_t *dst_y = staging_i420_.data();
-        uint8_t *dst_u = dst_y + y_size;
-        uint8_t *dst_v = dst_u + uv_size;
-
-        if (y_row_stride == width) {
-          std::memcpy(dst_y, y_data, y_size);
-        } else {
-          for (int r = 0; r < height; r++) {
-            std::memcpy(dst_y + (size_t)r * width, y_data + (size_t)r * y_row_stride, width);
+        // Rotate Y plane 180 degrees (reverse rows and reverse pixels in each row)
+        for (int r = 0; r < height; r++) {
+          const uint8_t *src = y_data + (size_t)r * y_row_stride;
+          uint8_t *dst = dst_y + (size_t)(height - 1 - r) * width;
+          int c = 0;
+#ifdef __ARM_NEON
+          for (; c + 16 <= width; c += 16) {
+            uint8x16_t v = vld1q_u8(src + c);
+            uint8x16_t rev64 = vrev64q_u8(v);
+            uint8x16_t rev = vextq_u8(rev64, rev64, 8);
+            vst1q_u8(dst + (width - c - 16), rev);
+          }
+#endif
+          for (; c < width; c++) {
+            dst[width - 1 - c] = src[c];
           }
         }
 
-        if (u_pixel_stride == 1 && u_row_stride == uv_width) {
-          std::memcpy(dst_u, u_data, uv_size);
-          std::memcpy(dst_v, v_data, uv_size);
-        } else if (u_pixel_stride == 2 && (u_data == v_data + 1 || v_data == u_data + 1)) {
+        // Rotate U and V planes 180 degrees
+        if (u_pixel_stride == 2 && (u_data == v_data + 1 || v_data == u_data + 1)) {
           const bool is_nv21 = (u_data == v_data + 1);
           const uint8_t *base = is_nv21 ? v_data : u_data;
           for (int r = 0; r < uv_height; r++) {
             const uint8_t *src = base + (size_t)r * u_row_stride;
-            uint8_t *du = dst_u + (size_t)r * uv_width;
-            uint8_t *dv = dst_v + (size_t)r * uv_width;
+            uint8_t *du = dst_u + (size_t)(uv_height - 1 - r) * uv_width;
+            uint8_t *dv = dst_v + (size_t)(uv_height - 1 - r) * uv_width;
             int c = 0;
 #ifdef __ARM_NEON
             for (; c + 16 <= uv_width; c += 16) {
               uint8x16x2_t uv = vld2q_u8(src + c * 2);
-              if (is_nv21) {
-                vst1q_u8(dv + c, uv.val[0]);
-                vst1q_u8(du + c, uv.val[1]);
-              } else {
-                vst1q_u8(du + c, uv.val[0]);
-                vst1q_u8(dv + c, uv.val[1]);
-              }
+              uint8x16_t u_rev64 = vrev64q_u8(is_nv21 ? uv.val[1] : uv.val[0]);
+              uint8x16_t v_rev64 = vrev64q_u8(is_nv21 ? uv.val[0] : uv.val[1]);
+              vst1q_u8(du + (uv_width - c - 16), vextq_u8(u_rev64, u_rev64, 8));
+              vst1q_u8(dv + (uv_width - c - 16), vextq_u8(v_rev64, v_rev64, 8));
             }
 #endif
             for (; c < uv_width; c++) {
+              const int dc = uv_width - 1 - c;
               if (is_nv21) {
-                dv[c] = src[c * 2];
-                du[c] = src[c * 2 + 1];
+                dv[dc] = src[c * 2];
+                du[dc] = src[c * 2 + 1];
               } else {
-                du[c] = src[c * 2];
-                dv[c] = src[c * 2 + 1];
+                du[dc] = src[c * 2];
+                dv[dc] = src[c * 2 + 1];
               }
             }
           }
@@ -831,26 +838,141 @@ private:
           for (int r = 0; r < uv_height; r++) {
             const uint8_t *su = u_data + (size_t)r * u_row_stride;
             const uint8_t *sv = v_data + (size_t)r * u_row_stride;
-            uint8_t *du = dst_u + (size_t)r * uv_width;
-            uint8_t *dv = dst_v + (size_t)r * uv_width;
+            uint8_t *du = dst_u + (size_t)(uv_height - 1 - r) * uv_width;
+            uint8_t *dv = dst_v + (size_t)(uv_height - 1 - r) * uv_width;
             for (int c = 0; c < uv_width; c++) {
               const size_t idx = (size_t)c * (size_t)u_pixel_stride;
-              du[c] = su[idx];
-              dv[c] = sv[idx];
+              const int dc = uv_width - 1 - c;
+              du[dc] = su[idx];
+              dv[dc] = sv[idx];
             }
           }
         }
+      };
 
-        {
-          std::lock_guard<std::mutex> lk(model_mtx_);
-          pending_frame_.i420.swap(staging_i420_);
-          pending_frame_.width = width;
-          pending_frame_.height = height;
-          pending_frame_.frame_id = fid;
-          pending_frame_.timestamp_eof_ns = ts_eof;
-          pending_frame_.ready = true;
+      if (!vision_fn_) {
+        vision_fn_ = resolve_symbol<VisionPushPlanesFn>(
+            "libflowpilot_ui_arm64-v8a.so", "android_visionipc_push_planes", vision_logged_);
+      }
+
+      if (rotate_180) {
+        const size_t y_size = (size_t)width * (size_t)height;
+        const size_t uv_size = y_size / 4;
+        const size_t yuv_bytes = y_size + 2 * uv_size;
+        const int uv_width = width / 2;
+
+        if (staging_i420_.size() != yuv_bytes) {
+          staging_i420_.resize(yuv_bytes);
         }
-        model_cv_.notify_one();
+        uint8_t *dst_y = staging_i420_.data();
+        uint8_t *dst_u = dst_y + y_size;
+        uint8_t *dst_v = dst_u + uv_size;
+        pack_i420_180(dst_y, dst_u, dst_v);
+
+        if (vision_fn_) {
+          vision_fn_(dst_y, dst_u, dst_v, width, height, width, uv_width, 1, fid, ts_eof);
+        }
+
+        if (model_enabled_.load(std::memory_order_acquire)) {
+          {
+            std::lock_guard<std::mutex> lk(model_mtx_);
+            pending_frame_.i420.swap(staging_i420_);
+            pending_frame_.width = width;
+            pending_frame_.height = height;
+            pending_frame_.frame_id = fid;
+            pending_frame_.timestamp_eof_ns = ts_eof;
+            pending_frame_.ready = true;
+          }
+          model_cv_.notify_one();
+        }
+      } else {
+        // 1. Feed Qt UI CameraWidget VisionIPC ring buffer directly (~1ms)
+        if (vision_fn_) {
+          vision_fn_(y_data, u_data, v_data, width, height,
+                     y_row_stride, u_row_stride, u_pixel_stride, fid, ts_eof);
+        }
+
+        // 2. Pack latest I420 frame and hand off to async SNPE GPU worker thread (~1ms, never blocks camera!)
+        if (model_enabled_.load(std::memory_order_acquire)) {
+          const size_t y_size = (size_t)width * (size_t)height;
+          const size_t uv_size = y_size / 4;
+          const size_t yuv_bytes = y_size + 2 * uv_size;
+          const int uv_width = width / 2;
+          const int uv_height = height / 2;
+
+          if (staging_i420_.size() != yuv_bytes) {
+            staging_i420_.resize(yuv_bytes);
+          }
+          uint8_t *dst_y = staging_i420_.data();
+          uint8_t *dst_u = dst_y + y_size;
+          uint8_t *dst_v = dst_u + uv_size;
+
+          if (y_row_stride == width) {
+            std::memcpy(dst_y, y_data, y_size);
+          } else {
+            for (int r = 0; r < height; r++) {
+              std::memcpy(dst_y + (size_t)r * width, y_data + (size_t)r * y_row_stride, width);
+            }
+          }
+
+          if (u_pixel_stride == 1 && u_row_stride == uv_width) {
+            std::memcpy(dst_u, u_data, uv_size);
+            std::memcpy(dst_v, v_data, uv_size);
+          } else if (u_pixel_stride == 2 && (u_data == v_data + 1 || v_data == u_data + 1)) {
+            const bool is_nv21 = (u_data == v_data + 1);
+            const uint8_t *base = is_nv21 ? v_data : u_data;
+            for (int r = 0; r < uv_height; r++) {
+              const uint8_t *src = base + (size_t)r * u_row_stride;
+              uint8_t *du = dst_u + (size_t)r * uv_width;
+              uint8_t *dv = dst_v + (size_t)r * uv_width;
+              int c = 0;
+#ifdef __ARM_NEON
+              for (; c + 16 <= uv_width; c += 16) {
+                uint8x16x2_t uv = vld2q_u8(src + c * 2);
+                if (is_nv21) {
+                  vst1q_u8(dv + c, uv.val[0]);
+                  vst1q_u8(du + c, uv.val[1]);
+                } else {
+                  vst1q_u8(du + c, uv.val[0]);
+                  vst1q_u8(dv + c, uv.val[1]);
+                }
+              }
+#endif
+              for (; c < uv_width; c++) {
+                if (is_nv21) {
+                  dv[c] = src[c * 2];
+                  du[c] = src[c * 2 + 1];
+                } else {
+                  du[c] = src[c * 2];
+                  dv[c] = src[c * 2 + 1];
+                }
+              }
+            }
+          } else {
+            for (int r = 0; r < uv_height; r++) {
+              const uint8_t *su = u_data + (size_t)r * u_row_stride;
+              const uint8_t *sv = v_data + (size_t)r * u_row_stride;
+              uint8_t *du = dst_u + (size_t)r * uv_width;
+              uint8_t *dv = dst_v + (size_t)r * uv_width;
+              for (int c = 0; c < uv_width; c++) {
+                const size_t idx = (size_t)c * (size_t)u_pixel_stride;
+                du[c] = su[idx];
+                dv[c] = sv[idx];
+              }
+            }
+          }
+
+          {
+            std::lock_guard<std::mutex> lk(model_mtx_);
+            pending_frame_.i420.swap(staging_i420_);
+            pending_frame_.width = width;
+            pending_frame_.height = height;
+            pending_frame_.frame_id = fid;
+            pending_frame_.timestamp_eof_ns = ts_eof;
+            pending_frame_.ready = true;
+          }
+          model_cv_.notify_one();
+        }
       }
 
       // 3. Publish wideRoadCameraState via LegacyPilot C++ PubMaster
@@ -884,6 +1006,8 @@ private:
   std::mutex frame_mtx_;
   std::atomic<bool> stopping_{true};
   std::atomic<bool> model_enabled_{false};
+  std::atomic<int> display_rotation_{1};
+  std::atomic<int> sensor_orientation_{90};
   bool running_ = false;
   uint32_t frame_id_ = 0;
   double cam_fps_t0_ms_ = 0.0;
@@ -956,6 +1080,11 @@ Java_ai_flow_android_sensor_CameraHandler_nativeStop(JNIEnv *, jclass) {
 JNIEXPORT void JNICALL
 Java_ai_flow_android_sensor_CameraHandler_nativeSetModelEnabled(JNIEnv *, jclass, jboolean enabled) {
   camera_instance().set_model_enabled(enabled == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_ai_flow_android_sensor_CameraHandler_nativeSetDisplayRotation(JNIEnv *, jclass, jint rotation) {
+  camera_instance().set_display_rotation(rotation);
 }
 
 JNIEXPORT void JNICALL

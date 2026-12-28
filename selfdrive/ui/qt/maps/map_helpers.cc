@@ -4,26 +4,113 @@
 #include <string>
 #include <utility>
 
+#include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QStandardPaths>
 
 #include "common/params.h"
 #include "system/hardware/hw.h"
 #include "selfdrive/ui/qt/api.h"
 
 QString get_mapbox_token() {
+  if (!MAPBOX_TOKEN.isEmpty()) {
+    return MAPBOX_TOKEN;
+  }
+  QString param_token = QString::fromStdString(Params().get("MapboxToken")).trimmed();
+  if (!param_token.isEmpty()) {
+    return param_token;
+  }
+#ifdef __ANDROID__
+  return "";
+#else
   // Valid for 4 weeks since we can't swap tokens on the fly
-  return MAPBOX_TOKEN.isEmpty() ? CommaApi::create_jwt({}, 4 * 7 * 24 * 3600) : MAPBOX_TOKEN;
+  return CommaApi::create_jwt({}, 4 * 7 * 24 * 3600);
+#endif
+}
+
+bool has_mapbox_token() {
+  return !get_mapbox_token().isEmpty();
+}
+
+QString get_fallback_map_style_json() {
+  // Clean dark-mode GL v8 raster style (Esri Dark Gray Canvas + Reference labels)
+  // compatible with Qt 5.15.2 Mapbox GL Native without requiring a Mapbox API key.
+  return QStringLiteral(R"({
+    "version": 8,
+    "name": "Flowpilot Dark",
+    "sources": {
+      "dark-tiles": {
+        "type": "raster",
+        "tiles": [
+          "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
+        ],
+        "tileSize": 256,
+        "maxzoom": 16
+      },
+      "dark-labels-tiles": {
+        "type": "raster",
+        "tiles": [
+          "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"
+        ],
+        "tileSize": 256,
+        "maxzoom": 16
+      }
+    },
+    "layers": [
+      {
+        "id": "background",
+        "type": "background",
+        "paint": { "background-color": "#1e2026" }
+      },
+      {
+        "id": "dark-basemap",
+        "type": "raster",
+        "source": "dark-tiles",
+        "minzoom": 0,
+        "maxzoom": 22
+      },
+      {
+        "id": "dark-labels",
+        "type": "raster",
+        "source": "dark-labels-tiles",
+        "minzoom": 0,
+        "maxzoom": 22
+      }
+    ]
+  })");
 }
 
 QMapboxGLSettings get_mapbox_settings() {
   QMapboxGLSettings settings;
 
+#ifdef __ANDROID__
+  // MapWindow shares the Qt QOpenGLWidget context with AnnotatedCameraWidget
+  settings.setContextMode(QMapboxGLSettings::SharedGLContext);
+
+  QString cache_dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+  if (cache_dir.isEmpty()) {
+    cache_dir = "/data/user/0/ai.flow.android/cache";
+  }
+  QDir().mkpath(cache_dir);
+  settings.setCacheDatabasePath(cache_dir + "/mbgl-cache-navd.db");
+  settings.setCacheDatabaseMaximumSize(50 * 1024 * 1024);
+
+  QString token = get_mapbox_token();
+  if (!token.isEmpty()) {
+    settings.setApiBaseUrl(util::getenv("MAPS_HOST", "https://api.mapbox.com").c_str());
+    settings.setAccessToken(token);
+  } else {
+    settings.setApiBaseUrl("https://api.mapbox.com");
+    settings.setAccessToken("");
+  }
+#else
   if (!Hardware::PC()) {
     settings.setCacheDatabasePath(MAPS_CACHE_PATH);
   }
   settings.setApiBaseUrl(MAPS_HOST);
   settings.setAccessToken(get_mapbox_token());
+#endif
 
   return settings;
 }

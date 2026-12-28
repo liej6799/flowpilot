@@ -78,7 +78,7 @@ procs = [
   PythonProcess("dmonitoringd", "selfdrive.legacy_monitoring.dmonitoringd", driverview, enabled=(not ANDROID and (not PC or WEBCAM))),
   # PythonProcess("laikad", "selfdrive.locationd.laikad"),
   # PythonProcess("rawgpsd", "system.sensord.rawgps.rawgpsd", enabled=TICI, onroad=False, callback=qcomgps),
-  # PythonProcess("navd", "selfdrive.navd.navd"),
+  PythonProcess("navd", "selfdrive.navd.navd", always_run, enabled=ANDROID, auto_restart=ANDROID),
   PythonProcess("pandad", "selfdrive.boardd.pandad", always_run, enabled=not ANDROID),
   PythonProcess("paramsd", "selfdrive.locationd.paramsd", only_onroad,
                 auto_restart=ANDROID, heartbeat_service="liveParameters", hang_timeout_s=20.0,

@@ -54,8 +54,15 @@ copy_qt_libs() {
     libQt5Concurrent_arm64-v8a.so \
     libQt5Core_arm64-v8a.so \
     libQt5Gui_arm64-v8a.so \
+    libQt5Location_arm64-v8a.so \
     libQt5Network_arm64-v8a.so \
     libQt5OpenGL_arm64-v8a.so \
+    libQt5Positioning_arm64-v8a.so \
+    libQt5PositioningQuick_arm64-v8a.so \
+    libQt5Qml_arm64-v8a.so \
+    libQt5QmlModels_arm64-v8a.so \
+    libQt5Quick_arm64-v8a.so \
+    libQt5Sql_arm64-v8a.so \
     libQt5Svg_arm64-v8a.so \
     libQt5Widgets_arm64-v8a.so \
     libQt5Xml_arm64-v8a.so; do
@@ -64,12 +71,14 @@ copy_qt_libs() {
 
   for plugin in \
     plugins/bearer/libplugins_bearer_qandroidbearer_arm64-v8a.so \
+    plugins/geoservices/libplugins_geoservices_qtgeoservices_mapboxgl_arm64-v8a.so \
     plugins/iconengines/libplugins_iconengines_qsvgicon_arm64-v8a.so \
     plugins/imageformats/libplugins_imageformats_qgif_arm64-v8a.so \
     plugins/imageformats/libplugins_imageformats_qjpeg_arm64-v8a.so \
     plugins/imageformats/libplugins_imageformats_qsvg_arm64-v8a.so \
     plugins/imageformats/libplugins_imageformats_qwebp_arm64-v8a.so \
     plugins/platforms/libplugins_platforms_qtforandroid_arm64-v8a.so \
+    plugins/sqldrivers/libplugins_sqldrivers_qsqlite_arm64-v8a.so \
     plugins/styles/libplugins_styles_qandroidstyle_arm64-v8a.so; do
     cp -f "$QT_ROOT/$plugin" android/libs/arm64-v8a/
   done

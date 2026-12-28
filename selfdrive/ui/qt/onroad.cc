@@ -105,7 +105,11 @@ void OnroadWindow::mousePressEvent(QMouseEvent* e) {
 void OnroadWindow::offroadTransition(bool offroad) {
 #ifdef ENABLE_MAPS
   if (!offroad) {
+#ifdef __ANDROID__
+    if (map == nullptr) {
+#else
     if (map == nullptr && (uiState()->primeType() || !MAPBOX_TOKEN.isEmpty())) {
+#endif
       auto m = new MapPanel(get_mapbox_settings());
       map = m;
 
@@ -116,8 +120,16 @@ void OnroadWindow::offroadTransition(bool offroad) {
       m->setFixedWidth(topWidget(this)->width() / 2 - UI_BORDER_SIZE);
       split->insertWidget(0, m);
 
-      // hidden by default, made visible when navRoute is published
+      // hidden by default, made visible when navRoute is published (or destination already set offroad)
+#ifdef __ANDROID__
+      bool has_dest = coordinate_from_param("NavDestination").has_value();
+      m->setVisible(has_dest);
+      if (has_dest) {
+        emit mapPanelRequested();
+      }
+#else
       m->setVisible(false);
+#endif
     }
   }
 #endif

@@ -64,10 +64,10 @@ def manager_init() -> None:
     params.clear_all(ParamKeyType.DEVELOPMENT_ONLY)
 
   default_params: List[Tuple[str, Union[str, bytes]]] = [
-    ("CompletedTrainingVersion", "1" if android else "0"),
+    ("CompletedTrainingVersion", training_version if android else "0"),
     ("DisengageOnAccelerator", "0"),
     ("GsmMetered", "1"),
-    ("HasAcceptedTerms", "1" if android else "0"),
+    ("HasAcceptedTerms", terms_version if android else "0"),
     ("LanguageSetting", "main_en"),
     ("OpenpilotEnabledToggle", "1"),
     ("LongitudinalPersonality", str(log.LongitudinalPersonality.standard)),
@@ -191,6 +191,7 @@ def manager_thread() -> None:
       'liveCalibration', 'liveTorqueParameters',
       'liveLocationKalman', 'liveParameters',
       'can', 'modelV2', 'cameraOdometry', 'carState',
+      'navInstruction', 'navRoute',
     ]
   sm = messaging.SubMaster(sm_services, poll='deviceState')
   pm = messaging.PubMaster(['managerState'])

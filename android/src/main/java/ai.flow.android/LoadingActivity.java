@@ -37,6 +37,7 @@ import org.kivy.android.PythonUtil;
 public class LoadingActivity extends AppCompatActivity {
 
     List<String> requiredPermissions = Arrays.asList(Manifest.permission.CAMERA,
+            Manifest.permission.ACCESS_FINE_LOCATION,
             //Manifest.permission.WRITE_EXTERNAL_STORAGE, // unused on android 13+
             //Manifest.permission.READ_EXTERNAL_STORAGE, // unused on android 13+
 //            Manifest.permission.RECORD_AUDIO,

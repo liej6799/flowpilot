@@ -17,6 +17,8 @@ const QString MAPS_HOST = util::getenv("MAPS_HOST", MAPBOX_TOKEN.isEmpty() ? "ht
 const QString MAPS_CACHE_PATH = "/data/mbgl-cache-navd.db";
 
 QString get_mapbox_token();
+bool has_mapbox_token();
+QString get_fallback_map_style_json();
 QMapboxGLSettings get_mapbox_settings();
 QGeoCoordinate to_QGeoCoordinate(const QMapbox::Coordinate &in);
 QMapbox::CoordinatesCollections model_to_collection(

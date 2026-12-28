@@ -4,6 +4,15 @@
 
 #include <QApplication>
 #include <QDebug>
+#ifdef __ANDROID__
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QUrl>
+#include <QUrlQuery>
+#include "selfdrive/ui/qt/maps/map_helpers.h"
+#include "selfdrive/ui/qt/widgets/input.h"
+#endif
 
 #include "common/util.h"
 #include "selfdrive/ui/qt/request_repeater.h"
@@ -51,11 +60,35 @@ MapSettings::MapSettings(bool closeable, QWidget *parent) : QFrame(parent) {
       title->setStyleSheet("color: #FFFFFF; font-size: 54px; font-weight: 600;");
       heading->addWidget(title);
 
+#ifdef __ANDROID__
+      auto *subtitle = new QLabel(tr("Search or tap a saved destination"), this);
+#else
       auto *subtitle = new QLabel(tr("Manage at connect.comma.ai"), this);
+#endif
       subtitle->setStyleSheet("color: #A0A0A0; font-size: 40px; font-weight: 300;");
       heading->addWidget(subtitle);
     }
     heading_frame->addLayout(heading, 1);
+
+#ifdef __ANDROID__
+    auto *search_btn = new QPushButton(tr("Search"), this);
+    search_btn->setStyleSheet(R"(
+      QPushButton {
+        color: #FFFFFF;
+        font-size: 44px;
+        font-weight: 600;
+        padding: 0 36px;
+        border-radius: 16px;
+        background-color: #364DEF;
+      }
+      QPushButton:pressed {
+        background-color: #2A3CC7;
+      }
+    )");
+    search_btn->setFixedHeight(104);
+    QObject::connect(search_btn, &QPushButton::clicked, this, [this]() { searchDestination(); });
+    heading_frame->addWidget(search_btn);
+#endif
   }
   frame->addLayout(heading_frame);
   frame->addSpacing(32);
@@ -77,6 +110,10 @@ MapSettings::MapSettings(bool closeable, QWidget *parent) : QFrame(parent) {
   destinations_layout->addWidget(work_widget = new DestinationWidget(this));
   QObject::connect(home_widget, &DestinationWidget::navigateTo, this, &MapSettings::navigateTo);
   QObject::connect(work_widget, &DestinationWidget::navigateTo, this, &MapSettings::navigateTo);
+#ifdef __ANDROID__
+  QObject::connect(home_widget, &DestinationWidget::unsetClicked, this, [this]() { searchDestination(NAV_FAVORITE_LABEL_HOME); });
+  QObject::connect(work_widget, &DestinationWidget::unsetClicked, this, [this]() { searchDestination(NAV_FAVORITE_LABEL_WORK); });
+#endif
   destinations_layout->addStretch();
 
   ScrollView *destinations_scroller = new ScrollView(destinations_container, this);
@@ -143,7 +180,15 @@ void MapSettings::refresh() {
     }
     w = w ? w : get_w(n++);
     w->set(dest, false);
-    w->setVisible(dest != current_destination);
+    bool is_current = (dest == current_destination);
+#ifdef __ANDROID__
+    if (!is_current && !current_destination.isEmpty()) {
+      is_current = (dest["place_name"].toString() == current_destination["place_name"].toString() &&
+                    qFuzzyCompare(dest["latitude"].toDouble(), current_destination["latitude"].toDouble()) &&
+                    qFuzzyCompare(dest["longitude"].toDouble(), current_destination["longitude"].toDouble()));
+    }
+#endif
+    w->setVisible(!is_current);
   }
   for (; n < widgets.size(); ++n) widgets[n]->setVisible(false);
 
@@ -156,6 +201,149 @@ void MapSettings::navigateTo(const QJsonObject &place) {
   updateCurrentRoute();
   emit closeSettings();
 }
+
+#ifdef __ANDROID__
+void MapSettings::searchDestination(const QString &favorite_label) {
+  QString prompt = tr("Search destination");
+  QString sub = tr("Enter an address, place, or city");
+  if (favorite_label == NAV_FAVORITE_LABEL_HOME) {
+    prompt = tr("Set Home location");
+  } else if (favorite_label == NAV_FAVORITE_LABEL_WORK) {
+    prompt = tr("Set Work location");
+  }
+
+  QString query = InputDialog::getText(prompt, this, sub, false, 2).trimmed();
+  if (query.isEmpty()) return;
+
+  static QNetworkAccessManager *nam = new QNetworkAccessManager(qApp);
+  QString token = get_mapbox_token();
+  bool use_mapbox = !token.isEmpty();
+
+  QUrl url;
+  QUrlQuery q;
+  auto last_pos = coordinate_from_param("LastGPSPosition");
+  if (use_mapbox) {
+    url = QUrl(QString("https://api.mapbox.com/geocoding/v5/mapbox.places/%1.json").arg(QString::fromUtf8(QUrl::toPercentEncoding(query))));
+    q.addQueryItem("access_token", token);
+    q.addQueryItem("limit", "5");
+    if (last_pos) {
+      q.addQueryItem("proximity", QString("%1,%2").arg(last_pos->second, 0, 'f', 5).arg(last_pos->first, 0, 'f', 5));
+    }
+  } else {
+    url = QUrl("https://nominatim.openstreetmap.org/search");
+    q.addQueryItem("format", "json");
+    q.addQueryItem("addressdetails", "1");
+    q.addQueryItem("limit", "5");
+    q.addQueryItem("q", query);
+    if (last_pos) {
+      double d = 0.5;
+      q.addQueryItem("viewbox", QString("%1,%2,%3,%4")
+        .arg(last_pos->second - d, 0, 'f', 4)
+        .arg(last_pos->first + d, 0, 'f', 4)
+        .arg(last_pos->second + d, 0, 'f', 4)
+        .arg(last_pos->first - d, 0, 'f', 4));
+    }
+  }
+  url.setQuery(q);
+
+  QNetworkRequest req(url);
+  req.setHeader(QNetworkRequest::UserAgentHeader, "flowpilot-android/1.0");
+  req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+
+  QNetworkReply *reply = nam->get(req);
+  QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, use_mapbox, favorite_label]() {
+    reply->deleteLater();
+    if (reply->error() != QNetworkReply::NoError) {
+      qWarning() << "Geocode request failed:" << reply->errorString();
+      ConfirmationDialog::alert(tr("Search failed: %1").arg(reply->errorString()), this);
+      return;
+    }
+    handleGeocodeResponse(reply->readAll(), use_mapbox, favorite_label);
+  });
+}
+
+void MapSettings::handleGeocodeResponse(const QByteArray &data, bool is_mapbox, const QString &favorite_label) {
+  QJsonDocument doc = QJsonDocument::fromJson(data);
+  if (doc.isNull()) {
+    ConfirmationDialog::alert(tr("Could not parse search results"), this);
+    return;
+  }
+
+  std::vector<QJsonObject> candidates;
+  QStringList labels;
+
+  if (is_mapbox) {
+    for (const auto &v : doc.object()["features"].toArray()) {
+      QJsonObject f = v.toObject();
+      QJsonArray center = f["center"].toArray();
+      if (center.size() < 2) continue;
+      QString place_name = f["text"].toString();
+      QString full_name = f["place_name"].toString();
+      QString details = full_name;
+      if (details.startsWith(place_name + ", ")) {
+        details = details.mid(place_name.length() + 2);
+      }
+      QJsonObject obj;
+      obj["latitude"] = center[1].toDouble();
+      obj["longitude"] = center[0].toDouble();
+      obj["place_name"] = place_name.isEmpty() ? full_name : place_name;
+      obj["place_details"] = details;
+      candidates.push_back(obj);
+      labels.append(details.isEmpty() ? obj["place_name"].toString()
+                                      : QString("%1 — %2").arg(obj["place_name"].toString(), details));
+    }
+  } else {
+    for (const auto &v : doc.array()) {
+      QJsonObject item = v.toObject();
+      bool ok_lat = false, ok_lon = false;
+      double lat = item["lat"].toString().toDouble(&ok_lat);
+      double lon = item["lon"].toString().toDouble(&ok_lon);
+      if (!ok_lat || !ok_lon) continue;
+
+      QString display = item["display_name"].toString();
+      QString place_name = item["name"].toString();
+      QString details = display;
+      if (place_name.isEmpty()) {
+        int comma = display.indexOf(',');
+        if (comma > 0) {
+          place_name = display.left(comma).trimmed();
+          details = display.mid(comma + 1).trimmed();
+        } else {
+          place_name = display;
+          details = "";
+        }
+      } else if (details.startsWith(place_name + ", ")) {
+        details = details.mid(place_name.length() + 2);
+      }
+
+      QJsonObject obj;
+      obj["latitude"] = lat;
+      obj["longitude"] = lon;
+      obj["place_name"] = place_name;
+      obj["place_details"] = details;
+      candidates.push_back(obj);
+      labels.append(details.isEmpty() ? place_name : QString("%1 — %2").arg(place_name, details));
+    }
+  }
+
+  if (candidates.empty()) {
+    ConfirmationDialog::alert(tr("No matching places found"), this);
+    return;
+  }
+
+  QString choice = MultiOptionDialog::getSelection(tr("Select destination"), labels, "", this);
+  int idx = labels.indexOf(choice);
+  if (idx < 0 || idx >= static_cast<int>(candidates.size())) {
+    return;
+  }
+
+  QJsonObject selected = candidates[idx];
+  NavigationRequest::instance()->saveLocalLocation(selected, favorite_label);
+  if (favorite_label.isEmpty()) {
+    navigateTo(selected);
+  }
+}
+#endif
 
 DestinationWidget::DestinationWidget(QWidget *parent) : QPushButton(parent) {
   setContentsMargins(0, 0, 0, 0);
@@ -216,7 +404,16 @@ DestinationWidget::DestinationWidget(QWidget *parent) : QPushButton(parent) {
     [current="false"]:pressed { background-color: #18191B; }
     [current="true"] #action:pressed { background-color: #D6D6D6; }
   )");
-  QObject::connect(this, &QPushButton::clicked, [this]() { if (!dest.isEmpty()) emit navigateTo(dest); });
+  QObject::connect(this, &QPushButton::clicked, [this]() {
+    if (!dest.isEmpty()) {
+      emit navigateTo(dest);
+    }
+#ifdef __ANDROID__
+    else {
+      emit unsetClicked();
+    }
+#endif
+  });
 }
 
 void DestinationWidget::set(const QJsonObject &destination, bool current) {
@@ -287,6 +484,12 @@ NavigationRequest *NavigationRequest::instance() {
 }
 
 NavigationRequest::NavigationRequest(QObject *parent) : QObject(parent) {
+#ifdef __ANDROID__
+  auto param_watcher = new ParamWatcher(this);
+  QObject::connect(param_watcher, &ParamWatcher::paramChanged, this, &NavigationRequest::nextDestinationUpdated);
+  param_watcher->addParam("NavDestination");
+  reloadLocalLocations();
+#else
   if (auto dongle_id = getDongleId()) {
     {
       // Fetch favorite and recent locations
@@ -319,7 +522,61 @@ NavigationRequest::NavigationRequest(QObject *parent) : QObject(parent) {
       });
     }
   }
+#endif
 }
+
+#ifdef __ANDROID__
+void NavigationRequest::reloadLocalLocations() {
+  std::string raw = params.get("NavSavedLocations");
+  if (raw.empty()) {
+    raw = params.get("ApiCache_NavDestinations");
+  }
+  if (!raw.empty()) {
+    prev_response.clear();
+    parseLocationsResponse(QString::fromStdString(raw), true);
+  }
+}
+
+void NavigationRequest::saveLocalLocation(const QJsonObject &place, const QString &favorite_label) {
+  QJsonObject entry = place;
+  if (!favorite_label.isEmpty()) {
+    entry["save_type"] = NAV_TYPE_FAVORITE;
+    entry["label"] = favorite_label;
+  } else {
+    entry["save_type"] = NAV_TYPE_RECENT;
+    entry.remove("label");
+  }
+
+  QJsonArray updated;
+  updated.append(entry);
+
+  int recents = favorite_label.isEmpty() ? 1 : 0;
+  for (const auto &v : locations) {
+    QJsonObject existing = v.toObject();
+    if (!favorite_label.isEmpty() &&
+        existing["save_type"].toString() == NAV_TYPE_FAVORITE &&
+        existing["label"].toString() == favorite_label) {
+      continue;
+    }
+    if (favorite_label.isEmpty() &&
+        existing["save_type"].toString() == NAV_TYPE_RECENT &&
+        existing["place_name"].toString() == entry["place_name"].toString() &&
+        existing["place_details"].toString() == entry["place_details"].toString()) {
+      continue;
+    }
+    if (existing["save_type"].toString() == NAV_TYPE_RECENT) {
+      if (recents >= 10) continue;
+      recents++;
+    }
+    updated.append(existing);
+  }
+
+  QByteArray json = QJsonDocument(updated).toJson(QJsonDocument::Compact);
+  params.put("NavSavedLocations", json.toStdString());
+  prev_response.clear();
+  parseLocationsResponse(QString::fromUtf8(json), true);
+}
+#endif
 
 static void swap(QJsonValueRef v1, QJsonValueRef v2) { std::swap(v1, v2); }
 

@@ -142,6 +142,20 @@ public class AndroidLauncher extends QtActivity {
                             LocationManager.GPS_PROVIDER, 1000L, 0.0f, gpsListener, Looper.getMainLooper());
                     Log.i(TAG, "Subscribed to Android GPS_PROVIDER for locationd");
                 }
+                // Seed LastGPSPosition if unset so maps center on the user's real location immediately
+                if (params != null && !params.exists("LastGPSPosition")) {
+                    Location lastLoc = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+                    if (lastLoc == null) {
+                        lastLoc = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+                    }
+                    if (lastLoc != null) {
+                        String posJson = String.format(java.util.Locale.US,
+                                "{\"latitude\":%.7f,\"longitude\":%.7f}",
+                                lastLoc.getLatitude(), lastLoc.getLongitude());
+                        params.put("LastGPSPosition", posJson);
+                        Log.i(TAG, "Seeded LastGPSPosition from Android last known location: " + posJson);
+                    }
+                }
             } catch (Throwable t) {
                 Log.w(TAG, "Unable to subscribe to Android GPS", t);
             }

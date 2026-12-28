@@ -157,10 +157,14 @@ OffroadHome::OffroadHome(QWidget* parent) : QFrame(parent) {
     left_widget->addWidget(new PrimeAdWidget);
     left_widget->setStyleSheet("border-radius: 10px;");
 
+#ifdef __ANDROID__
+    left_widget->setCurrentIndex(0);
+#else
     left_widget->setCurrentIndex(uiState()->primeType() ? 0 : 1);
     connect(uiState(), &UIState::primeTypeChanged, [=](int prime_type) {
       left_widget->setCurrentIndex(prime_type ? 0 : 1);
     });
+#endif
 
     home_layout->addWidget(left_widget, 1);
 

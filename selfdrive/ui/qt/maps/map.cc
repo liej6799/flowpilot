@@ -1,6 +1,9 @@
 #include "selfdrive/ui/qt/maps/map.h"
 
 #include <eigen3/Eigen/Dense>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 #include <QDebug>
 
@@ -54,6 +57,7 @@ MapWindow::~MapWindow() {
 
 void MapWindow::initLayers() {
   // This doesn't work from initializeGL
+#ifndef __ANDROID__
   if (!m_map->layerExists("modelPathLayer")) {
     qDebug() << "Initializing modelPathLayer";
     QVariantMap modelPath;
@@ -65,13 +69,32 @@ void MapWindow::initLayers() {
     m_map->setPaintProperty("modelPathLayer", "line-width", 5.0);
     m_map->setLayoutProperty("modelPathLayer", "line-cap", "round");
   }
+#else
+  auto ensure_empty_source = [this](const QString &source_id) {
+    if (!m_map->sourceExists(source_id)) {
+      QVariantMap src;
+      src["type"] = "geojson";
+      src["data"] = QByteArrayLiteral(R"({"type":"FeatureCollection","features":[]})");
+      m_map->addSource(source_id, src);
+    }
+  };
+  ensure_empty_source("navSource");
+  ensure_empty_source("pinSource");
+  ensure_empty_source("carPosSource");
+#endif
   if (!m_map->layerExists("navLayer")) {
     qDebug() << "Initializing navLayer";
     QVariantMap nav;
     nav["id"] = "navLayer";
     nav["type"] = "line";
     nav["source"] = "navSource";
-    m_map->addLayer(nav, "road-intersection");
+    QString before_layer;
+    if (m_map->layerExists("road-intersection")) {
+      before_layer = "road-intersection";
+    } else if (m_map->layerExists("dark-labels")) {
+      before_layer = "dark-labels";
+    }
+    m_map->addLayer(nav, before_layer);
 
     QVariantMap transition;
     transition["duration"] = 400;  // ms
@@ -119,14 +142,20 @@ void MapWindow::updateState(const UIState &s) {
     return;
   }
   const SubMaster &sm = *(s.sm);
+#ifdef __ANDROID__
+  if (isVisible()) {
+    update();
+  }
+#else
   update();
+#endif
 
   if (sm.updated("modelV2")) {
     // set path color on change, and show map on rising edge of navigate on openpilot
     bool nav_enabled = sm["modelV2"].getModelV2().getNavEnabled() &&
                        sm["controlsState"].getControlsState().getEnabled();
     if (nav_enabled != uiState()->scene.navigate_on_openpilot) {
-      if (loaded_once) {
+      if (loaded_once && !m_map.isNull()) {
         m_map->setPaintProperty("navLayer", "line-color", getNavPathColor(nav_enabled));
       }
       if (nav_enabled) {
@@ -153,6 +182,20 @@ void MapWindow::updateState(const UIState &s) {
       last_bearing = RAD2DEG(locationd_orientation.getValue()[2]);
       velocity_filter.update(locationd_velocity.getValue()[0]);
     }
+#ifdef __ANDROID__
+    else if (locationd_pos.getValid() && locationd_location.getGpsOK() && pos_accurate_enough) {
+      // Allow map lock on Android while camera calibration is still converging
+      locationd_valid = true;
+      last_position = QMapbox::Coordinate(locationd_pos.getValue()[0], locationd_pos.getValue()[1]);
+      auto raw_orient = locationd_location.getOrientationNED();
+      if (raw_orient.getValid() && raw_orient.getValue().size() >= 3) {
+        last_bearing = RAD2DEG(raw_orient.getValue()[2]);
+      }
+      if (locationd_velocity.getValid() && locationd_velocity.getValue().size() >= 1) {
+        velocity_filter.update(locationd_velocity.getValue()[0]);
+      }
+    }
+#endif
   }
 
   if (sm.updated("navRoute") && sm["navRoute"].getNavRoute().getCoordinates().size()) {
@@ -168,7 +211,11 @@ void MapWindow::updateState(const UIState &s) {
     }
   }
 
-  loaded_once = loaded_once || (m_map && m_map->isFullyLoaded());
+  if (m_map.isNull()) {
+    return;
+  }
+
+  loaded_once = loaded_once || m_map->isFullyLoaded();
   if (!loaded_once) {
     setError(tr("Map Loading"));
     return;
@@ -251,12 +298,69 @@ void MapWindow::setError(const QString &err_str) {
 }
 
 void MapWindow::resizeGL(int w, int h) {
-  m_map->resize(size() / MAP_SCALE);
+  if (!m_map.isNull()) {
+    QSize map_sz(std::max(1, int(w / MAP_SCALE)), std::max(1, int(h / MAP_SCALE)));
+    m_map->resize(map_sz);
+#ifdef __ANDROID__
+    const qreal dpr = devicePixelRatioF();
+    m_map->setFramebufferObject(defaultFramebufferObject(), QSize(int(w * dpr), int(h * dpr)));
+#endif
+  }
   map_overlay->setFixedSize(width(), height());
 }
 
 void MapWindow::initializeGL() {
+#ifdef __ANDROID__
+  const qreal dpr = devicePixelRatioF();
+  QSize init_sz(std::max(1, int(width() / MAP_SCALE)), std::max(1, int(height() / MAP_SCALE)));
+  __android_log_print(ANDROID_LOG_INFO, "flowpilot_map", "initializeGL size=%dx%d init_sz=%dx%d dpr=%.3f has_token=%d",
+                      width(), height(), init_sz.width(), init_sz.height(), dpr, has_mapbox_token() ? 1 : 0);
+  m_map.reset(new QMapboxGL(this, m_settings, init_sz, MAP_SCALE * dpr));
+  QObject::connect(m_map.data(), &QMapboxGL::needsRendering, this, [this]() {
+    if (isVisible()) update();
+  });
+  QObject::connect(m_map.data(), &QMapboxGL::mapLoadingFailed, this, [this](QMapboxGL::MapLoadingFailure type, const QString &reason) {
+    __android_log_print(ANDROID_LOG_WARN, "flowpilot_map", "mapLoadingFailed type=%d reason=%s",
+                        static_cast<int>(type), reason.toUtf8().constData());
+    if (type == QMapboxGL::StyleLoadFailure || type == QMapboxGL::StyleParseFailure) {
+      if (!m_map->styleUrl().isEmpty()) {
+        __android_log_print(ANDROID_LOG_WARN, "flowpilot_map", "Falling back to built-in dark map style");
+        m_map->setStyleJson(get_fallback_map_style_json());
+      }
+    }
+  });
+#else
   m_map.reset(new QMapboxGL(this, m_settings, size(), 1));
+#endif
+
+  // Connect mapChanged BEFORE setStyleUrl/setStyleJson (setStyleJson emits DidFinishLoadingStyle synchronously!)
+  QObject::connect(m_map.data(), &QMapboxGL::mapChanged, [=](QMapboxGL::MapChange change) {
+#ifdef __ANDROID__
+    if (change == QMapboxGL::MapChangeDidFinishLoadingStyle ||
+        change == QMapboxGL::MapChangeDidFinishLoadingMap ||
+        change == QMapboxGL::MapChangeDidFailLoadingMap) {
+      __android_log_print(ANDROID_LOG_INFO, "flowpilot_map", "mapChanged=%d", static_cast<int>(change));
+    }
+#endif
+    // set global animation duration to 0 ms so visibility changes are instant
+    if (change == QMapboxGL::MapChange::MapChangeDidFinishLoadingStyle) {
+      m_map->setTransitionOptions(0, 0);
+#ifdef __ANDROID__
+      loaded_once = true;
+      initLayers();
+      if (isVisible()) update();
+#endif
+    }
+    if (change == QMapboxGL::MapChange::MapChangeDidFinishLoadingMap) {
+      loaded_once = true;
+      if (isVisible()) update();
+    }
+  });
+
+#ifdef __ANDROID__
+  m_map->createRenderer();
+  m_map->setFramebufferObject(defaultFramebufferObject(), QSize(std::max(1, int(width() * dpr)), std::max(1, int(height() * dpr))));
+#endif
 
   if (last_position) {
     m_map->setCoordinateZoom(*last_position, MAX_ZOOM);
@@ -266,21 +370,23 @@ void MapWindow::initializeGL() {
 
   m_map->setMargins({0, 350, 0, 50});
   m_map->setPitch(MIN_PITCH);
+#ifdef __ANDROID__
+  if (has_mapbox_token()) {
+    m_map->setStyleUrl("mapbox://styles/commaai/clkqztk0f00ou01qyhsa5bzpj");
+  } else {
+    m_map->setStyleJson(get_fallback_map_style_json());
+  }
+#else
   m_map->setStyleUrl("mapbox://styles/commaai/clkqztk0f00ou01qyhsa5bzpj");
-
-  QObject::connect(m_map.data(), &QMapboxGL::mapChanged, [=](QMapboxGL::MapChange change) {
-    // set global animation duration to 0 ms so visibility changes are instant
-    if (change == QMapboxGL::MapChange::MapChangeDidFinishLoadingStyle) {
-      m_map->setTransitionOptions(0, 0);
-    }
-    if (change == QMapboxGL::MapChange::MapChangeDidFinishLoadingMap) {
-      loaded_once = true;
-    }
-  });
+#endif
 }
 
 void MapWindow::paintGL() {
   if (!isVisible() || m_map.isNull()) return;
+#ifdef __ANDROID__
+  const qreal dpr = devicePixelRatioF();
+  m_map->setFramebufferObject(defaultFramebufferObject(), QSize(std::max(1, int(width() * dpr)), std::max(1, int(height() * dpr))));
+#endif
   m_map->render();
 }
 
@@ -386,8 +492,8 @@ void MapWindow::updateDestinationMarker() {
     pinSource["type"] = "geojson";
     pinSource["data"] = QVariant::fromValue<QMapbox::Feature>(feature);
     m_map->updateSource("pinSource", pinSource);
-    m_map->setPaintProperty("pinLayer", "visibility", "visible");
+    m_map->setLayoutProperty("pinLayer", "visibility", "visible");
   } else {
-    m_map->setPaintProperty("pinLayer", "visibility", "none");
+    m_map->setLayoutProperty("pinLayer", "visibility", "none");
   }
 }

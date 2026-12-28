@@ -11,6 +11,7 @@ if os.path.isdir(qt_android_root) and 'android' in str(env['CC']):
   qenv = env.Clone()
   qt_inc = os.path.join(qt_android_root, "include")
   qt_lib = os.path.join(qt_android_root, "lib")
+  qt_geoservices = os.path.join(qt_android_root, "plugins", "geoservices")
   qt_bin = os.path.join(qt_android_root, "bin")
   openssl_dir = "#flowy/.buildozer/android/platform/build-arm64-v8a/build/other_builds/openssl/arm64-v8a__ndk_target_24/openssl1.1"
 
@@ -25,14 +26,19 @@ if os.path.isdir(qt_android_root) and 'android' in str(env['CC']):
     os.path.join(qt_inc, "QtSvg"),
     os.path.join(qt_inc, "QtXml"),
     os.path.join(qt_inc, "QtAndroidExtras"),
+    os.path.join(qt_inc, "QtLocation"),
+    os.path.join(qt_inc, "QtPositioning"),
+    "#third_party/mapbox-gl-native-qt/include",
     "#third_party/qrcode",
     os.path.join(openssl_dir, "include"),
   ]
-  qenv['LIBPATH'] += [qt_lib, openssl_dir]
+  qenv['LIBPATH'] += [qt_lib, qt_geoservices, openssl_dir]
   qenv['CCFLAGS'] = [f for f in qenv['CCFLAGS'] if f != '-Werror'] + [
     '-DQT_NO_DEBUG', '-DQT_WIDGETS_LIB', '-DQT_GUI_LIB', '-DQT_CORE_LIB',
     '-DQT_NETWORK_LIB', '-DQT_OPENGL_LIB', '-DQT_CONCURRENT_LIB',
     '-DQT_SVG_LIB', '-DQT_XML_LIB', '-DQT_ANDROIDEXTRAS_LIB',
+    '-DQT_LOCATION_LIB', '-DQT_POSITIONING_LIB',
+    '-DENABLE_MAPS',
     '-DCL_TARGET_OPENCL_VERSION=200',
   ]
 
@@ -62,13 +68,18 @@ if os.path.isdir(qt_android_root) and 'android' in str(env['CC']):
     "qt/widgets/ssh_keys.h",
     "qt/widgets/toggle.h",
     "qt/widgets/wifi.h",
+    "qt/maps/map.h",
+    "qt/maps/map_panel.h",
+    "qt/maps/map_instructions.h",
+    "qt/maps/map_eta.h",
+    "qt/maps/map_settings.h",
   ]
   moc_bin = os.path.join(qt_bin, "moc")
   moc_srcs = []
   for h in moc_headers:
     dname, fname = os.path.split(h)
     moc_out = os.path.join(dname, "moc_" + os.path.splitext(fname)[0] + ".cc") if dname else ("moc_" + os.path.splitext(fname)[0] + ".cc")
-    moc_srcs.append(qenv.Command(moc_out, h, f"{moc_bin} -D__ANDROID__ -I. -I{qt_inc} $SOURCE -o $TARGET"))
+    moc_srcs.append(qenv.Command(moc_out, h, f"{moc_bin} -D__ANDROID__ -DENABLE_MAPS -I. -I{qt_inc} -Ithird_party/mapbox-gl-native-qt/include $SOURCE -o $TARGET"))
 
   rcc_bin = os.path.join(qt_bin, "rcc")
   assets_cc = qenv.Command("#selfdrive/assets/assets.cc", "#selfdrive/assets/assets.qrc", f"{rcc_bin} $SOURCES -o $TARGET")
@@ -111,6 +122,12 @@ if os.path.isdir(qt_android_root) and 'android' in str(env['CC']):
     "qt/widgets/keyboard.cc",
     "qt/widgets/scrollview.cc",
     "qt/widgets/cameraview.cc",
+    "qt/maps/map_helpers.cc",
+    "qt/maps/map_settings.cc",
+    "qt/maps/map.cc",
+    "qt/maps/map_panel.cc",
+    "qt/maps/map_eta.cc",
+    "qt/maps/map_instructions.cc",
     "#third_party/qrcode/QrCode.cc",
     "#cereal/visionipc/visionipc_android.cc",
     assets_cc,
@@ -122,6 +139,8 @@ if os.path.isdir(qt_android_root) and 'android' in str(env['CC']):
     'Qt5Network_arm64-v8a', 'Qt5OpenGL_arm64-v8a', 'Qt5Concurrent_arm64-v8a',
     'Qt5Svg_arm64-v8a', 'Qt5Xml_arm64-v8a',
     'Qt5AndroidExtras_arm64-v8a',
+    'Qt5Location_arm64-v8a', 'Qt5Positioning_arm64-v8a',
+    ':libplugins_geoservices_qtgeoservices_mapboxgl_arm64-v8a.so',
     'capnp', 'zmq', 'kj', ':libssl1.1.so', ':libcrypto1.1.so',
     'GLESv3', 'EGL', 'android', 'log', 'dl', 'm',
   ]

@@ -2,14 +2,26 @@
 import json
 import math
 import os
+import re
+import ssl
 import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
-import requests
+try:
+  import requests
+except ImportError:
+  requests = None
 import numpy as np
 
 import cereal.messaging as messaging
 from cereal import log
-from openpilot.common.api import Api
+try:
+  from openpilot.common.api import Api
+except ImportError:
+  Api = None
 from openpilot.common.params import Params
 from openpilot.common.realtime import Ratekeeper
 from openpilot.common.transformations.coordinates import ecef2geodetic
@@ -19,10 +31,119 @@ from openpilot.selfdrive.navd.helpers import (Coordinate, coordinate_from_param,
                                     parse_banner_instructions)
 from openpilot.system.swaglog import cloudlog
 
+ANDROID = "ANDROID_DATA" in os.environ
+OSRM_HOST = os.getenv("OSRM_HOST", "https://router.project-osrm.org")
+
 REROUTE_DISTANCE = 25
 MANEUVER_TRANSITION_THRESHOLD = 10
 VALID_POS_STD = 50.0
 REROUTE_COUNTER_MIN = 3
+
+
+def _make_ssl_context() -> ssl.SSLContext:
+  certs = []
+  for cadir in ("/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"):
+    if not os.path.isdir(cadir):
+      continue
+    try:
+      for entry in os.listdir(cadir):
+        fpath = os.path.join(cadir, entry)
+        if not os.path.isfile(fpath):
+          continue
+        try:
+          with open(fpath, "r", encoding="ascii", errors="ignore") as f:
+            certs.extend(re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", f.read(), re.S))
+        except OSError:
+          continue
+    except OSError:
+      continue
+    if certs:
+      break
+
+  if certs:
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.check_hostname = True
+    ctx.load_verify_locations(cadata="\n".join(certs))
+    return ctx
+
+  try:
+    import certifi
+    return ssl.create_default_context(cafile=certifi.where())
+  except Exception:
+    return ssl.create_default_context()
+
+
+def _http_get_json(url: str, params: dict, timeout: float = 10.0, ssl_ctx: ssl.SSLContext = None) -> dict:
+  if requests is not None and not ANDROID:
+    resp = requests.get(url, params=params, timeout=timeout)
+    if resp.status_code != 200:
+      cloudlog.event("API request failed", status_code=resp.status_code, text=resp.text, error=True)
+    resp.raise_for_status()
+    return resp.json()
+
+  query = urllib.parse.urlencode({k: v for k, v in params.items() if v is not None})
+  full_url = f"{url}?{query}" if query else url
+  req = urllib.request.Request(full_url, headers={"User-Agent": "flowpilot-android/1.0"})
+  try:
+    with urllib.request.urlopen(req, timeout=timeout, context=ssl_ctx) as resp:
+      return json.loads(resp.read().decode("utf-8"))
+  except urllib.error.HTTPError as e:
+    body = ""
+    try:
+      body = e.read().decode("utf-8", errors="ignore")
+    except Exception:
+      pass
+    cloudlog.event("API request failed", status_code=e.code, text=body, error=True)
+    raise
+
+
+def _osrm_step_to_mapbox(step: dict, next_step: dict = None) -> dict:
+  step = dict(step)
+  step["duration_typical"] = step.get("duration", 0.0)
+  banners = []
+  if next_step is not None:
+    m = next_step.get("maneuver") or {}
+    m_type = m.get("type") or "continue"
+    m_mod = m.get("modifier")
+    road = (next_step.get("name") or next_step.get("ref") or "").strip()
+    if m_type == "arrive":
+      primary_text = road or "Destination"
+    elif road:
+      primary_text = road
+    else:
+      primary_text = m_type.replace("_", " ").title()
+      if m_mod:
+        primary_text = f"{primary_text} {m_mod}"
+
+    primary = {"text": primary_text, "type": m_type}
+    if m_mod:
+      primary["modifier"] = m_mod
+
+    banner = {
+      "distanceAlongGeometry": max(float(step.get("distance", 0.0)), 1000.0),
+      "primary": primary,
+    }
+    dest = (next_step.get("destinations") or "").strip()
+    if dest:
+      banner["secondary"] = {"text": dest}
+
+    intersections = step.get("intersections") or []
+    if intersections and intersections[-1].get("lanes"):
+      components = []
+      for lane in intersections[-1]["lanes"]:
+        components.append({
+          "type": "lane",
+          "active": bool(lane.get("valid", False)),
+          "directions": lane.get("indications") or [],
+        })
+      if components:
+        banner["sub"] = {"components": components}
+
+    banners.append(banner)
+
+  step["bannerInstructions"] = banners
+  return step
 
 
 class RouteEngine:
@@ -48,19 +169,37 @@ class RouteEngine:
     self.recompute_countdown = 0
 
     self.ui_pid = None
+    self.prev_onroad = False
 
     self.reroute_counter = 0
+    self.last_gps_param_t = 0.0
+    self.ssl_ctx = _make_ssl_context() if ANDROID else None
 
-    if "MAPBOX_TOKEN" in os.environ:
-      self.mapbox_token = os.environ["MAPBOX_TOKEN"]
+    self._refresh_mapbox_token()
+
+  def _refresh_mapbox_token(self):
+    if "MAPBOX_TOKEN" in os.environ and os.environ["MAPBOX_TOKEN"].strip():
+      self.mapbox_token = os.environ["MAPBOX_TOKEN"].strip()
       self.mapbox_host = "https://api.mapbox.com"
-    else:
-      try:
-        self.mapbox_token = Api(self.params.get("DongleId", encoding='utf8')).get_token(expiry_hours=4 * 7 * 24)
-      except FileNotFoundError:
-        cloudlog.exception("Failed to generate mapbox token due to missing private key. Ensure device is registered.")
-        self.mapbox_token = ""
-      self.mapbox_host = "https://maps.comma.ai"
+      return
+
+    param_token = (self.params.get("MapboxToken", encoding="utf8") or "").strip()
+    if param_token:
+      self.mapbox_token = param_token
+      self.mapbox_host = "https://api.mapbox.com"
+      return
+
+    if ANDROID:
+      self.mapbox_token = ""
+      self.mapbox_host = "https://api.mapbox.com"
+      return
+
+    try:
+      self.mapbox_token = Api(self.params.get("DongleId", encoding='utf8')).get_token(expiry_hours=4 * 7 * 24)
+    except FileNotFoundError:
+      cloudlog.exception("Failed to generate mapbox token due to missing private key. Ensure device is registered.")
+      self.mapbox_token = ""
+    self.mapbox_host = "https://maps.comma.ai"
 
   def update(self):
     self.sm.update(0)
@@ -75,6 +214,11 @@ class RouteEngine:
 
     self.update_location()
     self.recompute_route()
+    if ANDROID:
+      onroad = self.params.get_bool("IsOnroad")
+      if onroad and not self.prev_onroad and self.route is not None:
+        self.send_route()
+      self.prev_onroad = onroad
     self.send_instruction()
 
   def update_location(self):
@@ -94,6 +238,29 @@ class RouteEngine:
       geodetic = ecef2geodetic(laikad.positionECEF.value)
       self.last_position = Coordinate(geodetic[0], geodetic[1])
       self.last_bearing = None
+    elif ANDROID:
+      # Fallback while calibrating or offroad on Android: use liveLocationKalman geodetic or phone GPS directly
+      if location.positionGeodetic.valid and location.gpsOK:
+        self.last_position = Coordinate(location.positionGeodetic.value[0], location.positionGeodetic.value[1])
+        if location.orientationNED.valid and len(location.orientationNED.value) >= 3:
+          self.last_bearing = math.degrees(location.orientationNED.value[2])
+        self.localizer_valid = True
+        self.gps_ok = True
+      elif self.sm.updated.get('gpsLocationExternal', False):
+        gps = self.sm['gpsLocationExternal']
+        if (gps.flags % 2 == 1) and (abs(gps.latitude) > 1e-5 or abs(gps.longitude) > 1e-5):
+          self.last_position = Coordinate(gps.latitude, gps.longitude)
+          self.last_bearing = gps.bearingDeg if gps.speed > 1.0 else None
+          self.localizer_valid = True
+          self.gps_ok = True
+      elif self.last_position is None:
+        self.last_position = coordinate_from_param("LastGPSPosition", self.params)
+
+    if ANDROID and self.gps_ok and self.last_position is not None:
+      now = time.monotonic()
+      if now - self.last_gps_param_t > 30.0:
+        self.last_gps_param_t = now
+        self.params.put("LastGPSPosition", json.dumps(self.last_position.as_dict()))
 
   def recompute_route(self):
     if self.last_position is None:
@@ -157,50 +324,75 @@ class RouteEngine:
       params['bearings'] = f"{(self.last_bearing + 360) % 360:.0f},90" + (';'*(len(coords)-1))
 
     coords_str = ';'.join([f'{lon},{lat}' for lon, lat in coords])
-    url = self.mapbox_host + '/directions/v5/mapbox/driving-traffic/' + coords_str
+    self._refresh_mapbox_token()
     try:
-      resp = requests.get(url, params=params, timeout=10)
-      if resp.status_code != 200:
-        cloudlog.event("API request failed", status_code=resp.status_code, text=resp.text, error=True)
-      resp.raise_for_status()
+      if self.mapbox_token:
+        url = self.mapbox_host + '/directions/v5/mapbox/driving-traffic/' + coords_str
+        r = _http_get_json(url, params=params, timeout=10, ssl_ctx=self.ssl_ctx)
+        if len(r.get('routes', [])):
+          self.route = r['routes'][0]['legs'][0]['steps']
+          self.route_geometry = []
 
-      r = resp.json()
-      if len(r['routes']):
-        self.route = r['routes'][0]['legs'][0]['steps']
-        self.route_geometry = []
+          maxspeed_idx = 0
+          maxspeeds = r['routes'][0]['legs'][0].get('annotation', {}).get('maxspeed', [])
 
-        maxspeed_idx = 0
-        maxspeeds = r['routes'][0]['legs'][0]['annotation']['maxspeed']
+          # Convert coordinates
+          for step in self.route:
+            step_coords = []
 
-        # Convert coordinates
-        for step in self.route:
-          coords = []
+            for c in step['geometry']['coordinates']:
+              coord = Coordinate.from_mapbox_tuple(c)
 
-          for c in step['geometry']['coordinates']:
-            coord = Coordinate.from_mapbox_tuple(c)
+              # Last step does not have maxspeed
+              if maxspeed_idx < len(maxspeeds):
+                maxspeed = maxspeeds[maxspeed_idx]
+                if ('unknown' not in maxspeed) and ('none' not in maxspeed):
+                  coord.annotations['maxspeed'] = maxspeed_to_ms(maxspeed)
 
-            # Last step does not have maxspeed
-            if (maxspeed_idx < len(maxspeeds)):
-              maxspeed = maxspeeds[maxspeed_idx]
-              if ('unknown' not in maxspeed) and ('none' not in maxspeed):
-                coord.annotations['maxspeed'] = maxspeed_to_ms(maxspeed)
+              step_coords.append(coord)
+              maxspeed_idx += 1
 
-            coords.append(coord)
-            maxspeed_idx += 1
+            self.route_geometry.append(step_coords)
+            maxspeed_idx -= 1  # Every segment ends with the same coordinate as the start of the next
 
-          self.route_geometry.append(coords)
-          maxspeed_idx -= 1  # Every segment ends with the same coordinate as the start of the next
-
-        self.step_idx = 0
+          self.step_idx = 0
+        else:
+          cloudlog.warning("Got empty route response")
+          self.clear_route()
       else:
-        cloudlog.warning("Got empty route response")
-        self.clear_route()
+        # Free OSRM Directions fallback when no Mapbox token is configured on Android
+        osrm_params = {
+          'overview': 'full',
+          'geometries': 'geojson',
+          'steps': 'true',
+          'alternatives': 'false',
+        }
+        if self.last_bearing is not None:
+          osrm_params['bearings'] = f"{(self.last_bearing + 360) % 360:.0f},90" + (';' * (len(coords) - 1))
+        url = OSRM_HOST.rstrip('/') + '/route/v1/driving/' + coords_str
+        r = _http_get_json(url, params=osrm_params, timeout=10, ssl_ctx=self.ssl_ctx)
+        routes = r.get('routes', [])
+        if routes and routes[0].get('legs'):
+          raw_steps = routes[0]['legs'][0].get('steps', [])
+          self.route = [
+            _osrm_step_to_mapbox(raw_steps[i], raw_steps[i + 1] if i + 1 < len(raw_steps) else None)
+            for i in range(len(raw_steps))
+          ]
+          self.route_geometry = [
+            [Coordinate.from_mapbox_tuple(c) for c in step['geometry']['coordinates']]
+            for step in self.route
+          ]
+          self.step_idx = 0 if self.route else None
+          cloudlog.warning(f"OSRM route calculated: {len(self.route)} steps, {routes[0].get('distance', 0):.0f}m")
+        else:
+          cloudlog.warning("Got empty OSRM route response")
+          self.clear_route()
 
       # clear waypoints to avoid a re-route including past waypoints
       # TODO: only clear once we're past a waypoint
       self.params.remove('NavDestinationWaypoints')
 
-    except requests.exceptions.RequestException:
+    except Exception:
       cloudlog.exception("failed to get route")
       self.clear_route()
 
@@ -357,7 +549,10 @@ class RouteEngine:
 
 def main(sm=None, pm=None):
   if sm is None:
-    sm = messaging.SubMaster(['liveLocationKalman', 'gnssMeasurements', 'managerState'])
+    services = ['liveLocationKalman', 'gnssMeasurements', 'managerState']
+    if ANDROID:
+      services.append('gpsLocationExternal')
+    sm = messaging.SubMaster(services)
   if pm is None:
     pm = messaging.PubMaster(['navInstruction', 'navRoute'])
 

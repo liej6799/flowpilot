@@ -28,6 +28,10 @@ class NavigationRequest : public QObject {
 public:
   static NavigationRequest *instance();
   QJsonArray currentLocations() const { return locations; }
+#ifdef __ANDROID__
+  void reloadLocalLocations();
+  void saveLocalLocation(const QJsonObject &place, const QString &favorite_label = "");
+#endif
 
 signals:
   void locationsUpdated(const QJsonArray &locations);
@@ -54,6 +58,10 @@ public:
 private:
   void showEvent(QShowEvent *event) override;
   void refresh();
+#ifdef __ANDROID__
+  void searchDestination(const QString &favorite_label = "");
+  void handleGeocodeResponse(const QByteArray &data, bool is_mapbox, const QString &favorite_label);
+#endif
 
   Params params;
   QJsonArray current_locations;
@@ -78,6 +86,9 @@ public:
 signals:
   void actionClicked();
   void navigateTo(const QJsonObject &destination);
+#ifdef __ANDROID__
+  void unsetClicked();
+#endif
 
 private:
   struct NavIcons {

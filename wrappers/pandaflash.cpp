@@ -29,12 +29,14 @@ constexpr unsigned int USB_TIMEOUT_MS = 5000;
 
 struct McuConfig {
   const char *mcu;
+  uint32_t app_start_address;
   std::vector<int> sector_sizes;
   const char *app_fn;
 };
 
 const McuConfig F4Config = {
   "STM32F4",
+  0x08004000U,
   {0x4000, 0x4000, 0x4000, 0x4000, 0x10000,
    0x20000, 0x20000, 0x20000, 0x20000, 0x20000,
    0x20000, 0x20000, 0x20000, 0x20000, 0x20000, 0x20000},
@@ -43,6 +45,7 @@ const McuConfig F4Config = {
 
 const McuConfig H7Config = {
   "STM32H7",
+  0x08020000U,
   {0x20000, 0x20000, 0x20000, 0x20000, 0x20000, 0x20000, 0x20000},
   "panda_h7.bin.signed",
 };
@@ -186,6 +189,24 @@ bool flash_static(libusb_device_handle *handle, const std::vector<uint8_t> &code
            i, r, transferred, chunk, libusb_strerror((enum libusb_error)r));
       return false;
     }
+  }
+
+  // Verify flasher prog_ptr reached exact expected end address before resetting
+  uint8_t fr[0x0c] = {0};
+  r = libusb_control_transfer(handle, REQ_IN, 0xb0, 0, 0, fr, sizeof(fr), USB_TIMEOUT_MS);
+  if (r == sizeof(fr) && fr[4] == 0xde && fr[5] == 0xad && fr[6] == 0xd0 && fr[7] == 0x0d) {
+    uint32_t prog_ptr = static_cast<uint32_t>(fr[8])
+        | (static_cast<uint32_t>(fr[9]) << 8)
+        | (static_cast<uint32_t>(fr[10]) << 16)
+        | (static_cast<uint32_t>(fr[11]) << 24);
+    uint32_t expected_end = cfg.app_start_address + static_cast<uint32_t>(code.size());
+    LOGI("flash (%s): verified prog_ptr=0x%08x (expected 0x%08x)", cfg.mcu, prog_ptr, expected_end);
+    if (prog_ptr != expected_end) {
+      LOGE("flash (%s): prog_ptr mismatch (0x%08x != 0x%08x); aborting reset", cfg.mcu, prog_ptr, expected_end);
+      return false;
+    }
+  } else {
+    LOGW("flash (%s): post-write 0xb0 check returned %d; proceeding with reset", cfg.mcu, r);
   }
 
   LOGI("flash (%s): resetting into app mode (0xd8)", cfg.mcu);

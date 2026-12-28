@@ -34,18 +34,21 @@ ENTRY(Reset_Handler)
 
 /* Highest address of the user mode stack */
 enter_bootloader_mode = 0x2001FFFC;
-_estack = 0x2001FFFC;    /* end of 128K RAM on AHB bus*/
+_estack = 0x2001FFF0;    /* 16 bytes below enter_bootloader_mode; dedicated stack in RAM_LOW */
 _app_start = 0x08004000; /* Reserve Sector 0(16K) for bootloader */
 
 /* Generate a link error if heap and stack don't fit into RAM */
 _Min_Heap_Size = 0;      /* required amount of heap  */
 _Min_Stack_Size = 0x400; /* required amount of stack */
 
-/* Specify the memory areas */
+/* Specify the memory areas (STM32F413: 256K SRAM1 @ 0x20000000 + 64K SRAM2 @ 0x20040000).
+ * Split SRAM1 around enter_bootloader_mode (0x2001FFFC) so .bss / register_map never
+ * overlaps the stack or enter_bootloader_mode under any GCC symbol ordering (e.g. GCC 13). */
 MEMORY
 {
   FLASH (rx)      : ORIGIN = 0x08000000, LENGTH = 1024K
-  RAM (xrw)       : ORIGIN = 0x20000000, LENGTH = 256K
+  RAM_LOW (xrw)   : ORIGIN = 0x20000000, LENGTH = 0x1FFF0
+  RAM_HIGH (xrw)  : ORIGIN = 0x20020000, LENGTH = 128K
   RAM2 (xrw)      : ORIGIN = 0x20040000, LENGTH = 64K
   MEMORY_B1 (rx)  : ORIGIN = 0x60000000, LENGTH = 0K
 }
@@ -123,9 +126,9 @@ SECTIONS
 
     . = ALIGN(4);
     _edata = .;        /* define a global symbol at data end */
-  } >RAM
+  } >RAM_LOW
 
-  /* Uninitialized data section */
+  /* Uninitialized data section in upper 128K of SRAM1 (above enter_bootloader_mode) */
   . = ALIGN(4);
   .bss :
   {
@@ -139,7 +142,7 @@ SECTIONS
     . = ALIGN(4);
     _ebss = .;         /* define a global symbol at bss end */
     __bss_end__ = _ebss;
-  } >RAM
+  } >RAM_HIGH
 
   /* User_heap_stack section, used to check that there is enough RAM left */
   ._user_heap_stack :
@@ -150,7 +153,7 @@ SECTIONS
     . = . + _Min_Heap_Size;
     . = . + _Min_Stack_Size;
     . = ALIGN(4);
-  } >RAM
+  } >RAM_LOW
 
   /* MEMORY_bank1 section, code must be located here explicitly            */
   /* Example: extern int foo(void) __attribute__ ((section (".mb1text"))); */

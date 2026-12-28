@@ -16,6 +16,9 @@
 #include "selfdrive/ui/qt/qt_window.h"
 #include "selfdrive/ui/qt/util.h"
 #include "selfdrive/ui/qt/window.h"
+#ifdef __ANDROID__
+#include "selfdrive/ui/soundd/sound.h"
+#endif
 
 int main(int argc, char *argv[]) {
 #ifdef __ANDROID__
@@ -100,5 +103,8 @@ int main(int argc, char *argv[]) {
   MainWindow w;
   setMainWindow(&w);
   a.installEventFilter(&w);
+#ifdef __ANDROID__
+  Sound sound;
+#endif
   return a.exec();
 }

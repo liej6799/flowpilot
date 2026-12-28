@@ -148,7 +148,6 @@ task prepareQtUiAssets(type: Copy) {
         exclude '*.o'
         exclude '*.qrc'
         exclude 'skins/**'
-        exclude 'sounds/**'
     }
     from('../selfdrive/ui') {
         into 'ui'

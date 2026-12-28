@@ -262,7 +262,7 @@ public class AndroidLauncher extends QtActivity {
         File uiDir = new File(selfdriveDir, "ui");
         File assetsDir = new File(selfdriveDir, "assets");
         File controlsDir = new File(selfdriveDir, "controls");
-        File stamp = new File(selfdriveDir, ".qt_assets_v3");
+        File stamp = new File(selfdriveDir, ".qt_assets_v4");
 
         if (!stamp.exists()) {
             AssetManager am = getAssets();

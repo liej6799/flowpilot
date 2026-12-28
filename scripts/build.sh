@@ -55,6 +55,7 @@ copy_qt_libs() {
     libQt5Core_arm64-v8a.so \
     libQt5Gui_arm64-v8a.so \
     libQt5Location_arm64-v8a.so \
+    libQt5Multimedia_arm64-v8a.so \
     libQt5Network_arm64-v8a.so \
     libQt5OpenGL_arm64-v8a.so \
     libQt5Positioning_arm64-v8a.so \
@@ -70,6 +71,7 @@ copy_qt_libs() {
   done
 
   for plugin in \
+    plugins/audio/libplugins_audio_qtaudio_opensles_arm64-v8a.so \
     plugins/bearer/libplugins_bearer_qandroidbearer_arm64-v8a.so \
     plugins/geoservices/libplugins_geoservices_qtgeoservices_mapboxgl_arm64-v8a.so \
     plugins/iconengines/libplugins_iconengines_qsvgicon_arm64-v8a.so \

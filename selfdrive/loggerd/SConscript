@@ -1,5 +1,22 @@
 Import('env', 'arch', 'cereal', 'messaging', 'common')
 
+if 'android' in str(env['CC']):
+  log_env = env.Clone()
+  log_env['CCFLAGS'] = [f for f in log_env['CCFLAGS'] if f not in ('-Werror', '-g', '-O2')] + ['-O3', '-g0']
+  log_env['CPPDEFINES'] = list(log_env.get('CPPDEFINES', [])) + ['FLOWPILOT_LOGGERD_LIB']
+  log_env['LINKFLAGS'] = list(log_env['LINKFLAGS']) + ['-Wl,-soname,libloggerd.so']
+
+  log_sources = [
+    'logger.cc',
+    'loggerd.cc',
+    'android_loggerd.cc',
+    '#system/proclogd/proclog.cc',
+  ]
+  log_libs = [cereal, 'messaging', common, 'capnp', 'kj', 'zmq', 'z', 'log', 'm']
+  libloggerd = log_env.SharedLibrary('loggerd', log_sources, LIBS=log_libs)
+  log_env.Depends(libloggerd, [messaging])
+  Return()
+
 libs = [common, cereal, messaging,
         'zmq', 'capnp', 'kj', 'z']
 

@@ -1,6 +1,7 @@
 package ai.flow.android;
 
 import ai.flow.android.sensor.CameraHandler;
+import ai.flow.android.sensor.LogcatBridge;
 import ai.flow.android.sensor.OnroadManager;
 import ai.flow.android.sensor.PandaManager;
 import ai.flow.android.vision.NativeModelExecutor;
@@ -71,6 +72,8 @@ public class AndroidLauncher extends QtActivity {
     private LocationListener fallbackLocationListener;
     private volatile long lastRealGpsMonoMs = 0L;
     private static volatile boolean nativeEstimatorsLoaded = false;
+    private static volatile boolean nativeLoggerLoaded = false;
+    private LogcatBridge logcatBridge;
 
     private static native void nativeStartSensord(int rotation);
     private static native void nativeSetDisplayRotation(int rotation);
@@ -83,6 +86,14 @@ public class AndroidLauncher extends QtActivity {
             float accuracy, float verticalAccuracy,
             float speedAccuracy, float bearingAccuracyDeg,
             long unixTimestampMillis);
+    private static native void nativeStartLoggerd();
+    private static native void nativeStopLoggerd();
+    private static native void nativeStartProclogd();
+    private static native void nativeStopProclogd();
+    private static native void nativePublishAndroidLog(
+            int id, long tsNs, int priority, int pid, int tid,
+            String tag, String message);
+    private static native void nativeResetLogcatPublisher();
 
     private static void ensureNativeEstimatorsLoaded() {
         if (nativeEstimatorsLoaded) return;
@@ -94,6 +105,18 @@ public class AndroidLauncher extends QtActivity {
             Log.i(TAG, "Loaded native libsensord.so and liblocationd.so");
         } catch (Throwable t) {
             Log.e(TAG, "Failed to load native sensord/locationd libraries", t);
+        }
+    }
+
+    private static void ensureNativeLoggerLoaded() {
+        if (nativeLoggerLoaded) return;
+        try {
+            System.loadLibrary("messaging");
+            System.loadLibrary("loggerd");
+            nativeLoggerLoaded = true;
+            Log.i(TAG, "Loaded native libloggerd.so (loggerd + proclogd + logcatd)");
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to load native libloggerd.so", t);
         }
     }
 
@@ -373,6 +396,7 @@ public class AndroidLauncher extends QtActivity {
                 boolean cameraRunning = false;
                 boolean modelRunning = false;
                 boolean estimatorsRunning = false;
+                boolean loggingRunning = false;
                 int lastDisplayRotation = -1;
                 while (running) {
                     int displayRot = getCurrentDisplayRotation();
@@ -412,6 +436,33 @@ public class AndroidLauncher extends QtActivity {
                             nativeStopSensord();
                         }
                         estimatorsRunning = false;
+                    }
+
+                    boolean dpLogging = !params.exists("dp_logging") || params.existsAndCompare("dp_logging", true);
+                    boolean disableLogging = params.existsAndCompare("DisableLogging", true);
+                    boolean needLogging = isOnroad && dpLogging && !disableLogging;
+
+                    if (needLogging && !loggingRunning) {
+                        ensureNativeLoggerLoaded();
+                        if (nativeLoggerLoaded) {
+                            nativeStartLoggerd();
+                            nativeStartProclogd();
+                            if (logcatBridge == null) {
+                                logcatBridge = new LogcatBridge(AndroidLauncher::nativePublishAndroidLog);
+                            }
+                            logcatBridge.start();
+                            loggingRunning = true;
+                        }
+                    } else if (!needLogging && loggingRunning) {
+                        if (logcatBridge != null) {
+                            logcatBridge.stop();
+                        }
+                        if (nativeLoggerLoaded) {
+                            nativeStopProclogd();
+                            nativeResetLogcatPublisher();
+                            nativeStopLoggerd();
+                        }
+                        loggingRunning = false;
                     }
 
                     if (isOnroad && !modelRunning) {
@@ -508,6 +559,20 @@ public class AndroidLauncher extends QtActivity {
     protected void onDestroy() {
         running = false;
         stopPhoneGps();
+        if (logcatBridge != null) {
+            try {
+                logcatBridge.stop();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (nativeLoggerLoaded) {
+            try {
+                nativeStopProclogd();
+                nativeResetLogcatPublisher();
+                nativeStopLoggerd();
+            } catch (Throwable ignored) {
+            }
+        }
         if (nativeEstimatorsLoaded) {
             try {
                 nativeStopLocationd();

@@ -68,7 +68,8 @@ kj::Array<capnp::word> logger_build_init_data() {
     j++;
   }
 
-  // log commands
+#ifndef __ANDROID__
+  // log commands (skip popen/fork inside multi-threaded Android app process)
   std::vector<std::string> log_commands = {
     "df -h",  // usage for all filesystems
   };
@@ -82,6 +83,7 @@ kj::Array<capnp::word> logger_build_init_data() {
     const std::string result = util::check_output(log_commands[i]);
     lentry.setValue(capnp::Data::Reader((const kj::byte*)result.data(), result.size()));
   }
+#endif
 
   return capnp::messageToFlatArray(msg);
 }
@@ -258,4 +260,16 @@ void lh_close(LoggerHandle* h) {
     return;
   }
   pthread_mutex_unlock(&h->lock);
+}
+
+static int clear_locks_fn(const char* fpath, const struct stat *sb, int typeflag) {
+  const char* dot = strrchr(fpath, '.');
+  if (dot && strcmp(dot, ".lock") == 0) {
+    unlink(fpath);
+  }
+  return 0;
+}
+
+void clear_locks(const std::string log_root) {
+  ftw(log_root.c_str(), clear_locks_fn, 16);
 }

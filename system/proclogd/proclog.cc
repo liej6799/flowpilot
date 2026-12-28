@@ -78,9 +78,15 @@ std::optional<ProcStat> procStat(std::string stat) {
   std::vector<std::string> v{std::istream_iterator<std::string>(iss),
                              std::istream_iterator<std::string>()};
   try {
+#ifdef __ANDROID__
+    if (v.size() < StatPos::processor) {
+      return std::nullopt;
+    }
+#else
     if (v.size() != StatPos::MAX_FIELD) {
       throw std::invalid_argument("stat");
     }
+#endif
     ProcStat p = {
       .name = name,
       .pid = stoi(v[StatPos::pid - 1]),
@@ -111,7 +117,11 @@ std::optional<ProcStat> procStat(std::string stat) {
 std::vector<int> pids() {
   std::vector<int> ids;
   DIR *d = opendir("/proc");
+#ifdef __ANDROID__
+  if (!d) return ids;
+#else
   assert(d);
+#endif
   char *p_end;
   struct dirent *de = NULL;
   while ((de = readdir(d))) {

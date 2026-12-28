@@ -23,16 +23,33 @@ class RawFile {
  public:
   RawFile(const char* path) {
     file = util::safe_fopen(path, "wb");
+#ifdef __ANDROID__
+    if (file != nullptr) {
+      setvbuf(file, nullptr, _IOFBF, 256 * 1024);
+    }
+#else
     assert(file != nullptr);
+#endif
   }
   ~RawFile() {
-    util::safe_fflush(file);
-    int err = fclose(file);
-    assert(err == 0);
+    if (file != nullptr) {
+      util::safe_fflush(file);
+      int err = fclose(file);
+#ifndef __ANDROID__
+      assert(err == 0);
+#else
+      (void)err;
+#endif
+    }
   }
   inline void write(void* data, size_t size) {
-    int written = util::safe_fwrite(data, 1, size, file);
+    if (file == nullptr) return;
+    size_t written = util::safe_fwrite(data, 1, size, file);
+#ifndef __ANDROID__
     assert(written == size);
+#else
+    (void)written;
+#endif
   }
   inline void write(kj::ArrayPtr<capnp::byte> array) { write(array.begin(), array.size()); }
 
@@ -78,3 +95,4 @@ void logger_log(LoggerState *s, uint8_t* data, size_t data_size, bool in_qlog);
 
 void lh_log(LoggerHandle* h, uint8_t* data, size_t data_size, bool in_qlog);
 void lh_close(LoggerHandle* h);
+void clear_locks(const std::string log_root);

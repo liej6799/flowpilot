@@ -1,5 +1,8 @@
 #include "selfdrive/loggerd/loggerd.h"
 #include <iostream>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 
 ExitHandler do_exit;
 
@@ -13,10 +16,20 @@ struct LoggerdState {
 void logger_rotate(LoggerdState *s) {
   int segment = -1;
   int err = logger_next(&s->logger, LOG_ROOT.c_str(), s->segment_path, sizeof(s->segment_path), &segment);
+#ifdef __ANDROID__
+  if (err != 0) {
+    __android_log_print(ANDROID_LOG_ERROR, "FlowpilotLoggerd", "logger_next failed for %s (errno=%d)", LOG_ROOT.c_str(), errno);
+    return;
+  }
+#else
   assert(err == 0);
+#endif
   s->rotate_segment = segment;
   s->last_rotate_tms = millis_since_boot();
   LOGW((s->logger.part == 0) ? "logging to %s" : "rotated to %s", s->segment_path);
+#ifdef __ANDROID__
+  __android_log_print(ANDROID_LOG_INFO, "FlowpilotLoggerd", (s->logger.part == 0) ? "logging to %s" : "rotated to %s", s->segment_path);
+#endif
 }
 
 void rotate_if_needed(LoggerdState *s) {
@@ -52,6 +65,7 @@ void loggerd_thread() {
   }
 
   LoggerdState s;
+  clear_locks(LOG_ROOT);
   // init logger
   logger_init(&s.logger, true);
   logger_rotate(&s);
@@ -60,8 +74,20 @@ void loggerd_thread() {
   uint64_t msg_count = 0, bytes_count = 0;
   double start_ts = millis_since_boot();
   while (!do_exit) {
+    // On Android, batch-drain at 20 Hz using non-blocking poll(0) so loggerd adds
+    // ZERO futex wakeups to real-time producers (controlsd/sensord/pandad/modeld).
+#ifdef __ANDROID__
+    auto ready_socks = poller->poll(0);
+    if (ready_socks.empty()) {
+      usleep(50000);
+      rotate_if_needed(&s);
+      continue;
+    }
+    for (auto sock : ready_socks) {
+#else
     // poll for new messages on all sockets
     for (auto sock : poller->poll(1000)) {
+#endif
       if (do_exit) break;
 
       // drain socket
@@ -89,9 +115,16 @@ void loggerd_thread() {
         }
       }
     }
+#ifdef __ANDROID__
+    usleep(50000);
+#endif
   }
 
   LOGW("closing logger");
+#ifdef __ANDROID__
+  __android_log_print(ANDROID_LOG_INFO, "FlowpilotLoggerd", "closing logger (%lu msgs, %.1f KB)",
+                      (unsigned long)msg_count, bytes_count * 0.001);
+#endif
   logger_close(&s.logger, &do_exit);
 
   if (do_exit.power_failure) {
@@ -104,6 +137,7 @@ void loggerd_thread() {
   for (auto &[sock, qs] : qlog_states) delete sock;
 }
 
+#ifndef FLOWPILOT_LOGGERD_LIB
 int main(int argc, char** argv) {
   if (!Hardware::PC()) {
     int ret;
@@ -111,8 +145,8 @@ int main(int argc, char** argv) {
     assert(ret == 0);
   }
 
-  // disable logger for performance/thermal reasons
-  //loggerd_thread();
+  loggerd_thread();
 
   return 0;
 }
+#endif

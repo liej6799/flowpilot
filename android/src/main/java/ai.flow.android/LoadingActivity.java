@@ -97,9 +97,15 @@ public class LoadingActivity extends AppCompatActivity {
                     i++;
                 }
 
-                // Start LegacyPilot manager supervisor (initializes Params and manages all Python processes)
-                ServiceManager.prepare(getApplication().getApplicationContext());
-                ServiceManager.start(getApplication().getApplicationContext(), "");
+                // Unpack Python assets in place WITHOUT recursiveDelete(files/app) so
+                // .comma/params (MapboxToken, CalibrationParams, toggles) and
+                // .comma/media/0/realdata (driving logs) survive APK updates, and avoid
+                // p4a's NullPointerException in recursiveDelete() on symlinks.
+                android.content.Context appCtx = getApplication().getApplicationContext();
+                File appRootFile = new File(PythonUtil.getAppRoot(appCtx));
+                PythonUtil.unpackAsset(appCtx, "private", appRootFile, false);
+                PythonUtil.unpackPyBundle(appCtx, appCtx.getApplicationInfo().nativeLibraryDir + "/libpybundle", appRootFile, false);
+                ServiceManager.start(appCtx, "");
 
                 try {
                     ParamsInterface params = ParamsInterface.getInstance();

@@ -4,6 +4,8 @@ from openpilot.selfdrive.hardware import PC
 
 if os.environ.get('LOG_ROOT', False):
   ROOT = os.environ['LOG_ROOT']
+elif "ANDROID_DATA" in os.environ:
+  ROOT = "/data/data/ai.flow.android/files/app/.comma/media/0/realdata"
 elif PC:
   ROOT = os.path.join(str(Path.home()), ".comma", "media", "0", "realdata")
 else:

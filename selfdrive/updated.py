@@ -686,7 +686,7 @@ class AndroidUpdater:
         "apk_name": str(asset.get("name") or "android-release.apk"),
         "apk_size": int(asset.get("size") or 0),
       }
-      ver_match = re.search(r'\bv?(\d+\.\d+\.\d+)\b', info["name"])
+      ver_match = re.search(r'\bv?(\d+\.\d+\.\d+(?:\.\d+)?)\b', info["name"])
       if ver_match:
         info["version"] = ver_match.group(1)
 

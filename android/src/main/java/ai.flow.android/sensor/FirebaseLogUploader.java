@@ -31,9 +31,13 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPOutputStream;
+
+import org.json.JSONObject;
 
 import ai.flow.common.ParamsInterface;
 
@@ -61,6 +65,78 @@ public class FirebaseLogUploader {
     private static final long IDLE_SLEEP_MS = 15_000L;
     private static final long MIN_BACKOFF_MS = 2_000L;
     private static final long MAX_BACKOFF_MS = 120_000L;
+    private static final long PYTHON_ERR_DEDUPE_MS = 30_000L;
+
+    private static volatile boolean sFirebaseReady = false;
+    private static final Map<String, Long> sRecentPythonErrors = new ConcurrentHashMap<>();
+
+    public static final class PythonDaemonException extends RuntimeException {
+        public PythonDaemonException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * Called from libloggerd.so whenever logmessaged publishes an ERROR/CRITICAL/exception
+     * record on cereal "errorLogMessage" (from any Python daemon: controlsd, plannerd,
+     * paramsd, navd, thermald, manager, etc.). Forwards it to Firebase Crashlytics as a
+     * structured non-fatal exception grouped by (daemon, filename, lineno).
+     */
+    public static void onPythonErrorLog(String jsonRecord) {
+        if (!sFirebaseReady || jsonRecord == null || jsonRecord.isEmpty()) {
+            return;
+        }
+        try {
+            String daemon = "python";
+            String msg = jsonRecord;
+            String filename = "unknown.py";
+            String funcName = "unknown";
+            int lineno = 0;
+            String excInfo = "";
+
+            try {
+                JSONObject obj = new JSONObject(jsonRecord);
+                msg = obj.optString("msg", jsonRecord);
+                filename = obj.optString("filename", filename);
+                funcName = obj.optString("funcName", funcName);
+                lineno = obj.optInt("lineno", 0);
+                excInfo = obj.optString("exc_info", "");
+                JSONObject ctxObj = obj.optJSONObject("ctx");
+                if (ctxObj != null) {
+                    daemon = ctxObj.optString("daemon", daemon);
+                }
+            } catch (Throwable ignored) {
+            }
+
+            String shortMsg = msg.length() > 240 ? msg.substring(0, 240) : msg;
+            String sig = daemon + "|" + filename + ":" + lineno + "|" + shortMsg;
+            long now = System.currentTimeMillis();
+            Long prev = sRecentPythonErrors.get(sig);
+            if (prev != null && (now - prev) < PYTHON_ERR_DEDUPE_MS) {
+                return;
+            }
+            sRecentPythonErrors.put(sig, now);
+            if (sRecentPythonErrors.size() > 128) {
+                sRecentPythonErrors.clear();
+            }
+
+            FirebaseCrashlytics crashlytics = FirebaseCrashlytics.getInstance();
+            crashlytics.log("Python[" + daemon + "] " + filename + ":" + lineno + " " + shortMsg);
+            if (excInfo != null && !excInfo.isEmpty()) {
+                String tb = excInfo.length() > 4000 ? excInfo.substring(0, 4000) : excInfo;
+                crashlytics.log(tb);
+            }
+
+            PythonDaemonException ex = new PythonDaemonException("[" + daemon + "] " + shortMsg);
+            ex.setStackTrace(new StackTraceElement[]{
+                    new StackTraceElement("python." + daemon, funcName, filename, Math.max(1, lineno))
+            });
+            crashlytics.recordException(ex);
+            Log.i(TAG, "Reported Python error to Crashlytics: [" + daemon + "] " + filename + ":" + lineno + " " + shortMsg);
+        } catch (Throwable t) {
+            Log.w(TAG, "Failed reporting Python error to Crashlytics: " + t.getMessage());
+        }
+    }
 
     private final Context ctx;
     private final ParamsInterface params;
@@ -93,9 +169,11 @@ public class FirebaseLogUploader {
             if (app == null) {
                 Log.i(TAG, "Firebase not configured (no google-services.json); Crashlytics & offroad Storage uploader idle");
                 firebaseReady = false;
+                sFirebaseReady = false;
                 return;
             }
             firebaseReady = true;
+            sFirebaseReady = true;
 
             String dongleId = readDongleId();
             String version = readParamFile("Version", "unknown");

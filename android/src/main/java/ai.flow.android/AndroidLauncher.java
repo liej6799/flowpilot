@@ -96,6 +96,8 @@ public class AndroidLauncher extends QtActivity {
             int id, long tsNs, int priority, int pid, int tid,
             String tag, String message);
     private static native void nativeResetLogcatPublisher();
+    private static native void nativeStartErrorLogWatcher();
+    private static native void nativeStopErrorLogWatcher();
 
     private static void ensureNativeEstimatorsLoaded() {
         if (nativeEstimatorsLoaded) return;
@@ -397,6 +399,12 @@ public class AndroidLauncher extends QtActivity {
 
                 // Initialize Firebase Crashlytics + offroad Storage uploader (safe no-op without google-services.json)
                 firebaseUploader = new FirebaseLogUploader(appContext, params);
+                if (firebaseUploader.isFirebaseReady()) {
+                    ensureNativeLoggerLoaded();
+                    if (nativeLoggerLoaded) {
+                        nativeStartErrorLogWatcher();
+                    }
+                }
 
                 boolean cameraRunning = false;
                 boolean modelRunning = false;
@@ -588,6 +596,7 @@ public class AndroidLauncher extends QtActivity {
         }
         if (nativeLoggerLoaded) {
             try {
+                nativeStopErrorLogWatcher();
                 nativeStopProclogd();
                 nativeResetLogcatPublisher();
                 nativeStopLoggerd();

@@ -41,6 +41,14 @@ std::thread g_proclog_worker;
 std::mutex g_logcat_mtx;
 std::unique_ptr<PubMaster> g_logcat_pm;
 
+std::mutex g_errwatch_mtx;
+std::atomic<bool> g_errwatch_running{false};
+std::atomic<bool> g_errwatch_exit{false};
+std::thread g_errwatch_worker;
+JavaVM *g_jvm = nullptr;
+jclass g_uploader_cls = nullptr;
+jmethodID g_on_python_err_mid = nullptr;
+
 void pin_current_thread_to_little_cores(const char *name) {
   long ncpus = sysconf(_SC_NPROCESSORS_CONF);
   if (ncpus > 1 && ncpus <= CPU_SETSIZE) {
@@ -97,6 +105,64 @@ void proclogd_thread() {
   }
   g_proclog_running.store(false);
   ALOGI("LegacyPilot proclogd thread stopped");
+}
+
+void error_log_watcher_thread() {
+  pin_current_thread_to_little_cores("errwatch");
+  ALOGI("Starting Python errorLogMessage -> Crashlytics watcher");
+  JNIEnv *env = nullptr;
+  bool attached = false;
+  if (g_jvm != nullptr) {
+    if (g_jvm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK) {
+      if (g_jvm->AttachCurrentThread(&env, nullptr) == JNI_OK) {
+        attached = true;
+      }
+    }
+  }
+  try {
+    std::unique_ptr<Context> ctx(Context::create());
+    std::unique_ptr<SubSocket> sock(SubSocket::create(ctx.get(), "errorLogMessage"));
+    while (!g_errwatch_exit.load() && sock) {
+      Message *msg = nullptr;
+      int drained = 0;
+      while (!g_errwatch_exit.load() && drained < 20 && (msg = sock->receive(true)) != nullptr) {
+        drained++;
+        try {
+          AlignedBuffer buf;
+          capnp::FlatArrayMessageReader reader(buf.align(msg));
+          auto event = reader.getRoot<cereal::Event>();
+          if (event.isErrorLogMessage()) {
+            std::string json = event.getErrorLogMessage().cStr();
+            if (env != nullptr && g_uploader_cls != nullptr && g_on_python_err_mid != nullptr && !json.empty()) {
+              jstring jjson = env->NewStringUTF(json.c_str());
+              if (jjson != nullptr) {
+                env->CallStaticVoidMethod(g_uploader_cls, g_on_python_err_mid, jjson);
+                env->DeleteLocalRef(jjson);
+              }
+              if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+              }
+            }
+          }
+        } catch (...) {
+        }
+        delete msg;
+      }
+      // 2 Hz non-blocking poll (500 ms in 100 ms slices) -> zero futex wakeups on producers
+      for (int i = 0; i < 5 && !g_errwatch_exit.load(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+    }
+  } catch (const std::exception &e) {
+    ALOGE("error_log_watcher_thread exception: %s", e.what());
+  } catch (...) {
+    ALOGE("error_log_watcher_thread unknown exception");
+  }
+  if (attached && g_jvm != nullptr) {
+    g_jvm->DetachCurrentThread();
+  }
+  g_errwatch_running.store(false);
+  ALOGI("Python errorLogMessage -> Crashlytics watcher stopped");
 }
 
 }  // namespace
@@ -197,4 +263,39 @@ extern "C" JNIEXPORT void JNICALL
 Java_ai_flow_android_AndroidLauncher_nativeResetLogcatPublisher(JNIEnv *, jclass) {
   std::lock_guard<std::mutex> lk(g_logcat_mtx);
   g_logcat_pm.reset();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_ai_flow_android_AndroidLauncher_nativeStartErrorLogWatcher(JNIEnv *env, jclass) {
+  std::lock_guard<std::mutex> lk(g_errwatch_mtx);
+  if (g_errwatch_running.load()) {
+    return;
+  }
+  if (g_jvm == nullptr) {
+    env->GetJavaVM(&g_jvm);
+  }
+  if (g_uploader_cls == nullptr) {
+    jclass localCls = env->FindClass("ai/flow/android/sensor/FirebaseLogUploader");
+    if (localCls != nullptr) {
+      g_uploader_cls = reinterpret_cast<jclass>(env->NewGlobalRef(localCls));
+      g_on_python_err_mid = env->GetStaticMethodID(g_uploader_cls, "onPythonErrorLog", "(Ljava/lang/String;)V");
+      env->DeleteLocalRef(localCls);
+    }
+    if (env->ExceptionCheck()) {
+      env->ExceptionClear();
+    }
+  }
+  g_errwatch_exit.store(false);
+  g_errwatch_running.store(true);
+  g_errwatch_worker = std::thread(error_log_watcher_thread);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_ai_flow_android_AndroidLauncher_nativeStopErrorLogWatcher(JNIEnv *, jclass) {
+  std::lock_guard<std::mutex> lk(g_errwatch_mtx);
+  g_errwatch_exit.store(true);
+  if (g_errwatch_worker.joinable()) {
+    g_errwatch_worker.join();
+  }
+  g_errwatch_running.store(false);
 }

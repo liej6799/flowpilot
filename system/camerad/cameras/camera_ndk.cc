@@ -113,9 +113,12 @@ public:
     int32_t fps_min = target_fps;
     int32_t fps_max = target_fps;
     bool has_fps_range = false;
+    bool supports_af_off = false;
     bool supports_af_continuous_video = false;
+    float min_focus_distance = 0.0f;
     query_characteristics(camera_id, width, height, target_fps,
-                          fps_min, fps_max, has_fps_range, supports_af_continuous_video);
+                          fps_min, fps_max, has_fps_range,
+                          supports_af_off, supports_af_continuous_video, min_focus_distance);
 
     // Push measured real lens intrinsics to UI and modeld
     vision_intrinsics_pushed_ = false;
@@ -222,12 +225,23 @@ public:
       ALOGI("Selected NDK camera %s FPS range: [%d, %d]", camera_id.c_str(), fps_min, fps_max);
     }
 
-    if (supports_af_continuous_video) {
+    // Lock focus at optical infinity (0 diopters) to prevent AF hunting/focus-breathing
+    // from shifting camera geometry and triggering calibrationd recalibrations while driving.
+    if (supports_af_off) {
+      uint8_t af_mode = ACAMERA_CONTROL_AF_MODE_OFF;
+      ACaptureRequest_setEntry_u8(request_, ACAMERA_CONTROL_AF_MODE, 1, &af_mode);
+      if (min_focus_distance > 0.0f) {
+        float focus_infinity = 0.0f;
+        ACaptureRequest_setEntry_float(request_, ACAMERA_LENS_FOCUS_DISTANCE, 1, &focus_infinity);
+      }
+      ALOGI("Locked NDK camera %s focus to infinity (AF_MODE_OFF, min_focus_dist=%.2f)",
+            camera_id.c_str(), min_focus_distance);
+    } else if (supports_af_continuous_video) {
       uint8_t af_mode = ACAMERA_CONTROL_AF_MODE_CONTINUOUS_VIDEO;
       ACaptureRequest_setEntry_u8(request_, ACAMERA_CONTROL_AF_MODE, 1, &af_mode);
+      uint8_t af_trigger = ACAMERA_CONTROL_AF_TRIGGER_CANCEL;
+      ACaptureRequest_setEntry_u8(request_, ACAMERA_CONTROL_AF_TRIGGER, 1, &af_trigger);
     }
-    uint8_t af_trigger = ACAMERA_CONTROL_AF_TRIGGER_CANCEL;
-    ACaptureRequest_setEntry_u8(request_, ACAMERA_CONTROL_AF_TRIGGER, 1, &af_trigger);
 
     // Disable heavy Camera HAL ISP CPU post-processing (MFNR, sharpening, EIS, OIS, face detect)
     // to cut vendor.qti.camera.provider CPU and keep camera geometry stable for calibrationd.
@@ -489,7 +503,8 @@ private:
 
   void query_characteristics(const std::string &camera_id, int width, int height, int target_fps,
                              int32_t &best_min, int32_t &best_max,
-                             bool &has_fps_range, bool &supports_af_video) {
+                             bool &has_fps_range, bool &supports_af_off,
+                             bool &supports_af_video, float &min_focus_distance) {
     cam_fx_ = 930.0f;
     cam_fy_ = 930.0f;
     cam_cx_ = width * 0.5f;
@@ -591,11 +606,18 @@ private:
     ACameraMetadata_const_entry af_entry;
     if (ACameraMetadata_getConstEntry(chars, ACAMERA_CONTROL_AF_AVAILABLE_MODES, &af_entry) == ACAMERA_OK) {
       for (uint32_t i = 0; i < af_entry.count; i++) {
-        if (af_entry.data.u8[i] == ACAMERA_CONTROL_AF_MODE_CONTINUOUS_VIDEO) {
+        if (af_entry.data.u8[i] == ACAMERA_CONTROL_AF_MODE_OFF) {
+          supports_af_off = true;
+        } else if (af_entry.data.u8[i] == ACAMERA_CONTROL_AF_MODE_CONTINUOUS_VIDEO) {
           supports_af_video = true;
-          break;
         }
       }
+    }
+
+    ACameraMetadata_const_entry min_focus_entry;
+    if (ACameraMetadata_getConstEntry(chars, ACAMERA_LENS_INFO_MINIMUM_FOCUS_DISTANCE, &min_focus_entry) == ACAMERA_OK &&
+        min_focus_entry.count >= 1) {
+      min_focus_distance = min_focus_entry.data.f[0];
     }
 
     ACameraMetadata_free(chars);

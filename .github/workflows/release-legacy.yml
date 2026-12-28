@@ -221,7 +221,7 @@ jobs:
           SHORT_SHA="${GITHUB_SHA:0:7}"
           DATE_STAMP=$(date -u +%Y%m%d)
           RELEASE_TAG="release-legacy-${DATE_STAMP}-${SHORT_SHA}"
-          VERSION_CODE=$((10000 + GITHUB_RUN_NUMBER))
+          VERSION_CODE=$((20000 + GITHUB_RUN_NUMBER))
 
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"

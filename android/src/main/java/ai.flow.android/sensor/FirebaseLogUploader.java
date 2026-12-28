@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Process;
+import android.provider.Settings;
 import android.util.Log;
 
 import com.google.android.gms.tasks.Tasks;
@@ -24,6 +25,7 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -95,10 +97,10 @@ public class FirebaseLogUploader {
             }
             firebaseReady = true;
 
-            String dongleId = safeParam("DongleId", "unknown");
-            String version = safeParam("Version", "unknown");
-            String branch = safeParam("GitBranch", "unknown");
-            String commit = safeParam("GitCommit", "unknown");
+            String dongleId = readDongleId();
+            String version = readParamFile("Version", "unknown");
+            String branch = readParamFile("GitBranch", "unknown");
+            String commit = readParamFile("GitCommit", "unknown");
 
             FirebaseCrashlytics crashlytics = FirebaseCrashlytics.getInstance();
             crashlytics.setCrashlyticsCollectionEnabled(true);
@@ -143,12 +145,30 @@ public class FirebaseLogUploader {
         }
     }
 
-    private String safeParam(String key, String fallback) {
+    private File getParamsDir() {
+        return new File(ctx.getFilesDir(), "app/.comma/params/d");
+    }
+
+    /**
+     * Reads openpilot params directly from files/app/.comma/params/d/<key> instead of
+     * sharing AndroidLauncher's single-threaded ZMQ ParamsClient socket across threads.
+     */
+    private String readParamFile(String key, String fallback) {
         try {
-            if (params != null && params.exists(key)) {
-                String v = params.getString(key);
-                if (v != null && !v.trim().isEmpty()) {
-                    return v.trim();
+            File f = new File(getParamsDir(), key);
+            if (!f.isFile() || f.length() <= 0 || f.length() > 4096) {
+                return fallback;
+            }
+            byte[] buf = new byte[(int) f.length()];
+            try (FileInputStream in = new FileInputStream(f)) {
+                int off = 0;
+                int n;
+                while (off < buf.length && (n = in.read(buf, off, buf.length - off)) > 0) {
+                    off += n;
+                }
+                String v = new String(buf, 0, off, StandardCharsets.UTF_8).trim();
+                if (!v.isEmpty()) {
+                    return v;
                 }
             }
         } catch (Throwable ignored) {
@@ -156,23 +176,29 @@ public class FirebaseLogUploader {
         return fallback;
     }
 
-    private boolean isOnroad() {
-        try {
-            return params != null && params.existsAndCompare("IsOnroad", true);
-        } catch (Throwable ignored) {
-            return false;
+    private String readDongleId() {
+        String id = readParamFile("DongleId", null);
+        if (id != null && !id.isEmpty()) {
+            return id;
         }
+        try {
+            String androidId = Settings.Secure.getString(ctx.getContentResolver(), Settings.Secure.ANDROID_ID);
+            if (androidId != null && !androidId.trim().isEmpty()) {
+                return androidId.trim();
+            }
+        } catch (Throwable ignored) {
+        }
+        return "unknown";
+    }
+
+    private boolean isOnroad() {
+        return "1".equals(readParamFile("IsOnroad", "0"));
     }
 
     private boolean isLoggingEnabled() {
-        try {
-            if (params == null) return true;
-            boolean dpLogging = !params.exists("dp_logging") || params.existsAndCompare("dp_logging", true);
-            boolean disableLogging = params.existsAndCompare("DisableLogging", true);
-            return dpLogging && !disableLogging;
-        } catch (Throwable ignored) {
-            return true;
-        }
+        String dp = readParamFile("dp_logging", "1");
+        String dis = readParamFile("DisableLogging", "0");
+        return "1".equals(dp) && !"1".equals(dis);
     }
 
     private boolean isUnmeteredWifiConnected() {
@@ -340,7 +366,7 @@ public class FirebaseLogUploader {
 
             ensureAuthIfAvailable();
 
-            String dongleId = safeParam("DongleId", "unknown");
+            String dongleId = readDongleId();
             String segName = segDir.getName();
             String remotePath = "routes/" + dongleId + "/" + segName + "/" + file.getName() + ".gz";
 
@@ -350,9 +376,9 @@ public class FirebaseLogUploader {
                     .setCustomMetadata("routeSegment", segName)
                     .setCustomMetadata("originalFile", file.getName())
                     .setCustomMetadata("originalBytes", Long.toString(origSize))
-                    .setCustomMetadata("version", safeParam("Version", "unknown"))
-                    .setCustomMetadata("gitBranch", safeParam("GitBranch", "unknown"))
-                    .setCustomMetadata("gitCommit", safeParam("GitCommit", "unknown"))
+                    .setCustomMetadata("version", readParamFile("Version", "unknown"))
+                    .setCustomMetadata("gitBranch", readParamFile("GitBranch", "unknown"))
+                    .setCustomMetadata("gitCommit", readParamFile("GitCommit", "unknown"))
                     .setCustomMetadata("deviceModel", Build.MODEL)
                     .build();
 

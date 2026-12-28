@@ -1,0 +1,473 @@
+package ai.flow.android.sensor;
+
+import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Process;
+import android.util.Log;
+
+import com.google.android.gms.tasks.Tasks;
+import com.google.firebase.FirebaseApp;
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.crashlytics.FirebaseCrashlytics;
+import com.google.firebase.storage.FirebaseStorage;
+import com.google.firebase.storage.StorageMetadata;
+import com.google.firebase.storage.StorageReference;
+import com.google.firebase.storage.UploadTask;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.TimeUnit;
+import java.util.zip.GZIPOutputStream;
+
+import ai.flow.common.ParamsInterface;
+
+/**
+ * Android offroad Firebase uploader + Crashlytics bridge matching LegacyPilot's
+ * selfdrive/loggerd/uploader.py semantics:
+ *
+ * 1. Firebase Crashlytics:
+ *    - Attaches device/version/branch/commit custom keys and DongleId user ID.
+ *    - Registers as LogcatBridge.CrashLogSink for live WARN/ERROR breadcrumbs & non-fatals.
+ * 2. Firebase Cloud Storage (strictly offroad + Wi-Fi only):
+ *    - Scans realdata/<route>--<seg> chronologically, skipping active *.lock segments.
+ *    - Uploads qlog first, then rlog, gzipped on the fly to:
+ *        routes/<dongleId>/<route>--<seg>/{qlog.gz,rlog.gz}
+ *    - Marks completed files with sibling <name>.uploaded markers (Android-safe equivalent
+ *      of LegacyPilot's user.upload xattr) so they are never re-uploaded and deleter.py
+ *      can reclaim space cleanly when needed.
+ *    - Immediately cancels any in-flight upload if the device transitions onroad.
+ *    - Gracefully idles if android/google-services.json was not bundled into the APK.
+ */
+public class FirebaseLogUploader {
+    private static final String TAG = "FirebaseLogUploader";
+    private static final String UPLOADED_SUFFIX = ".uploaded";
+    private static final String TMP_GZ_SUFFIX = ".gz.tmp";
+    private static final long IDLE_SLEEP_MS = 15_000L;
+    private static final long MIN_BACKOFF_MS = 2_000L;
+    private static final long MAX_BACKOFF_MS = 120_000L;
+
+    private final Context ctx;
+    private final ParamsInterface params;
+    private volatile boolean firebaseReady = false;
+    private volatile boolean running = false;
+    private volatile UploadTask activeUploadTask = null;
+    private Thread workerThread;
+    private boolean authAttempted = false;
+    private String lastReportedError = null;
+
+    public FirebaseLogUploader(Context ctx, ParamsInterface params) {
+        this.ctx = ctx.getApplicationContext();
+        this.params = params;
+        initFirebase();
+    }
+
+    public boolean isFirebaseReady() {
+        return firebaseReady;
+    }
+
+    private void initFirebase() {
+        try {
+            FirebaseApp app = null;
+            List<FirebaseApp> apps = FirebaseApp.getApps(ctx);
+            if (apps != null && !apps.isEmpty()) {
+                app = apps.get(0);
+            } else {
+                app = FirebaseApp.initializeApp(ctx);
+            }
+            if (app == null) {
+                Log.i(TAG, "Firebase not configured (no google-services.json); Crashlytics & offroad Storage uploader idle");
+                firebaseReady = false;
+                return;
+            }
+            firebaseReady = true;
+
+            String dongleId = safeParam("DongleId", "unknown");
+            String version = safeParam("Version", "unknown");
+            String branch = safeParam("GitBranch", "unknown");
+            String commit = safeParam("GitCommit", "unknown");
+
+            FirebaseCrashlytics crashlytics = FirebaseCrashlytics.getInstance();
+            crashlytics.setCrashlyticsCollectionEnabled(true);
+            crashlytics.setUserId(dongleId);
+            crashlytics.setCustomKey("version", version);
+            crashlytics.setCustomKey("git_branch", branch);
+            crashlytics.setCustomKey("git_commit", commit);
+            crashlytics.setCustomKey("device_model", Build.MODEL);
+            crashlytics.setCustomKey("device_manufacturer", Build.MANUFACTURER);
+
+            LogcatBridge.setCrashLogSink(new LogcatBridge.CrashLogSink() {
+                @Override
+                public void log(int priority, String tag, String message) {
+                    try {
+                        crashlytics.log(priorityChar(priority) + "/" + tag + ": " + message);
+                    } catch (Throwable ignored) {
+                    }
+                }
+
+                @Override
+                public void recordNonFatal(String tag, String message) {
+                    try {
+                        crashlytics.recordException(new RuntimeException(tag + ": " + message));
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+
+            Log.i(TAG, "Firebase Crashlytics & Storage initialized (dongleId=" + dongleId + ")");
+        } catch (Throwable t) {
+            firebaseReady = false;
+            Log.w(TAG, "Firebase initialization skipped/failed: " + t.getMessage());
+        }
+    }
+
+    private static char priorityChar(int p) {
+        switch (p) {
+            case Log.WARN: return 'W';
+            case Log.ERROR: return 'E';
+            case Log.ASSERT: return 'F';
+            default: return 'I';
+        }
+    }
+
+    private String safeParam(String key, String fallback) {
+        try {
+            if (params != null && params.exists(key)) {
+                String v = params.getString(key);
+                if (v != null && !v.trim().isEmpty()) {
+                    return v.trim();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return fallback;
+    }
+
+    private boolean isOnroad() {
+        try {
+            return params != null && params.existsAndCompare("IsOnroad", true);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private boolean isLoggingEnabled() {
+        try {
+            if (params == null) return true;
+            boolean dpLogging = !params.exists("dp_logging") || params.existsAndCompare("dp_logging", true);
+            boolean disableLogging = params.existsAndCompare("DisableLogging", true);
+            return dpLogging && !disableLogging;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private boolean isUnmeteredWifiConnected() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            Network active = cm.getActiveNetwork();
+            if (active == null) return false;
+            NetworkCapabilities caps = cm.getNetworkCapabilities(active);
+            if (caps == null) return false;
+            return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public synchronized void start() {
+        if (running) return;
+        running = true;
+        workerThread = new Thread(this::runLoop, "FlowpilotFirebaseUploader");
+        workerThread.setDaemon(true);
+        workerThread.start();
+    }
+
+    public synchronized void stop() {
+        running = false;
+        UploadTask task = activeUploadTask;
+        activeUploadTask = null;
+        if (task != null) {
+            try {
+                task.cancel();
+            } catch (Throwable ignored) {
+            }
+        }
+        Thread t = workerThread;
+        workerThread = null;
+        if (t != null) {
+            t.interrupt();
+            try {
+                t.join(500);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void ensureAuthIfAvailable() {
+        if (authAttempted) return;
+        authAttempted = true;
+        try {
+            FirebaseAuth auth = FirebaseAuth.getInstance();
+            if (auth.getCurrentUser() == null) {
+                Tasks.await(auth.signInAnonymously(), 10, TimeUnit.SECONDS);
+                Log.i(TAG, "Firebase Anonymous Auth signed in for Storage uploads");
+            }
+        } catch (Throwable t) {
+            // Anonymous auth is optional; Storage rules may allow direct project access or auth may be disabled.
+            Log.d(TAG, "Firebase Anonymous Auth not active (" + t.getMessage() + "); continuing with Storage upload");
+        }
+    }
+
+    private void cleanupStaleTmpFiles(File root) {
+        if (!root.isDirectory()) return;
+        File[] segs = root.listFiles();
+        if (segs == null) return;
+        for (File seg : segs) {
+            if (!seg.isDirectory()) continue;
+            File[] files = seg.listFiles();
+            if (files == null) continue;
+            for (File f : files) {
+                if (f.getName().endsWith(TMP_GZ_SUFFIX)) {
+                    f.delete();
+                }
+            }
+        }
+    }
+
+    /**
+     * Exact equivalent of LegacyPilot's uploader.py get_directory_sort + listdir_by_creation:
+     * sorts route--segment directories chronologically, skips *.lock segments, and returns
+     * qlog before rlog for each segment.
+     */
+    private File findNextFileToUpload(File root) {
+        if (!root.isDirectory()) return null;
+        File[] segDirs = root.listFiles(File::isDirectory);
+        if (segDirs == null || segDirs.length == 0) return null;
+
+        Arrays.sort(segDirs, Comparator.comparing(FirebaseLogUploader::routeSortKey));
+
+        // Priority 1: upload all qlogs first across segments (matching LegacyPilot immediate_priority)
+        // Priority 2: upload full rlogs across segments
+        final String[] priorities = {"qlog", "rlog"};
+        for (String targetName : priorities) {
+            for (File segDir : segDirs) {
+                if (hasLockFile(segDir)) continue;
+                File candidate = new File(segDir, targetName);
+                if (!candidate.isFile()) continue;
+                File marker = new File(segDir, targetName + UPLOADED_SUFFIX);
+                if (marker.exists()) continue;
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    private static String routeSortKey(File dir) {
+        String name = dir.getName();
+        int idx = name.lastIndexOf("--");
+        if (idx < 0) return name;
+        String prefix = name.substring(0, idx);
+        String segStr = name.substring(idx + 2);
+        return prefix + "--" + String.format(Locale.US, "%10s", segStr).replace(' ', '0');
+    }
+
+    private static boolean hasLockFile(File segDir) {
+        File[] files = segDir.listFiles();
+        if (files == null) return false;
+        for (File f : files) {
+            if (f.getName().endsWith(".lock")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean gzipFile(File src, File dst) throws IOException {
+        byte[] buf = new byte[64 * 1024];
+        try (BufferedInputStream in = new BufferedInputStream(new FileInputStream(src), 64 * 1024);
+             GZIPOutputStream gz = new GZIPOutputStream(new BufferedOutputStream(new FileOutputStream(dst), 64 * 1024))) {
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                if (!running || isOnroad()) {
+                    return false;
+                }
+                gz.write(buf, 0, n);
+            }
+            gz.finish();
+            gz.flush();
+        }
+        return running && !isOnroad();
+    }
+
+    private boolean uploadSingleFile(File file) {
+        File segDir = file.getParentFile();
+        if (segDir == null || hasLockFile(segDir)) {
+            return false;
+        }
+        File marker = new File(segDir, file.getName() + UPLOADED_SUFFIX);
+        long origSize = file.length();
+        if (origSize == 0) {
+            markUploaded(marker);
+            return true;
+        }
+
+        File tmpGz = new File(segDir, file.getName() + TMP_GZ_SUFFIX);
+        try {
+            long t0 = System.nanoTime();
+            if (!gzipFile(file, tmpGz)) {
+                tmpGz.delete();
+                return false;
+            }
+            long gzSize = tmpGz.length();
+
+            ensureAuthIfAvailable();
+
+            String dongleId = safeParam("DongleId", "unknown");
+            String segName = segDir.getName();
+            String remotePath = "routes/" + dongleId + "/" + segName + "/" + file.getName() + ".gz";
+
+            StorageMetadata metadata = new StorageMetadata.Builder()
+                    .setContentType("application/gzip")
+                    .setCustomMetadata("dongleId", dongleId)
+                    .setCustomMetadata("routeSegment", segName)
+                    .setCustomMetadata("originalFile", file.getName())
+                    .setCustomMetadata("originalBytes", Long.toString(origSize))
+                    .setCustomMetadata("version", safeParam("Version", "unknown"))
+                    .setCustomMetadata("gitBranch", safeParam("GitBranch", "unknown"))
+                    .setCustomMetadata("gitCommit", safeParam("GitCommit", "unknown"))
+                    .setCustomMetadata("deviceModel", Build.MODEL)
+                    .build();
+
+            StorageReference ref = FirebaseStorage.getInstance().getReference().child(remotePath);
+            UploadTask task = ref.putFile(Uri.fromFile(tmpGz), metadata);
+            activeUploadTask = task;
+
+            Tasks.await(task, 5, TimeUnit.MINUTES);
+            activeUploadTask = null;
+
+            double elapsedSec = Math.max(0.001, (System.nanoTime() - t0) / 1e9);
+            double mbps = (gzSize / 1e6) / elapsedSec;
+            markUploaded(marker);
+            lastReportedError = null;
+
+            Log.i(TAG, String.format(Locale.US,
+                    "Uploaded %s (%.1f KB -> %.1f KB gz in %.1fs, %.2f MB/s)",
+                    remotePath, origSize / 1024.0, gzSize / 1024.0, elapsedSec, mbps));
+            return true;
+        } catch (CancellationException | InterruptedException e) {
+            Log.i(TAG, "Offroad upload paused/cancelled for " + file.getName());
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            return false;
+        } catch (Throwable t) {
+            String errMsg = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+            Log.w(TAG, "Failed uploading " + segDir.getName() + "/" + file.getName() + ": " + errMsg);
+            if (!errMsg.equals(lastReportedError)) {
+                lastReportedError = errMsg;
+                try {
+                    FirebaseCrashlytics.getInstance().recordException(
+                            new RuntimeException("FirebaseLogUploader failed: " + errMsg, t));
+                } catch (Throwable ignored) {
+                }
+            }
+            return false;
+        } finally {
+            activeUploadTask = null;
+            if (tmpGz.exists()) {
+                tmpGz.delete();
+            }
+        }
+    }
+
+    private static void markUploaded(File marker) {
+        try {
+            if (!marker.exists()) {
+                marker.createNewFile();
+            }
+        } catch (IOException e) {
+            Log.w(TAG, "Could not create uploaded marker " + marker + ": " + e.getMessage());
+        }
+    }
+
+    private void runLoop() {
+        Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND);
+        File logRoot = LogcatBridge.getLogRootDir(ctx);
+        cleanupStaleTmpFiles(logRoot);
+
+        if (!firebaseReady) {
+            Log.i(TAG, "Offroad uploader idle (add android/google-services.json to enable Firebase Storage uploads)");
+            return;
+        }
+
+        Log.i(TAG, "Started offroad Firebase Storage uploader (Wi-Fi only, qlog + rlog)");
+        long backoffMs = MIN_BACKOFF_MS;
+
+        while (running) {
+            try {
+                if (isOnroad() || !isLoggingEnabled()) {
+                    sleepInterruptibly(IDLE_SLEEP_MS);
+                    continue;
+                }
+
+                if (!isUnmeteredWifiConnected()) {
+                    sleepInterruptibly(IDLE_SLEEP_MS);
+                    continue;
+                }
+
+                File next = findNextFileToUpload(logRoot);
+                if (next == null) {
+                    backoffMs = MIN_BACKOFF_MS;
+                    sleepInterruptibly(IDLE_SLEEP_MS);
+                    continue;
+                }
+
+                boolean ok = uploadSingleFile(next);
+                if (ok) {
+                    backoffMs = MIN_BACKOFF_MS;
+                } else if (running && !isOnroad()) {
+                    sleepInterruptibly(backoffMs);
+                    backoffMs = Math.min(backoffMs * 2L, MAX_BACKOFF_MS);
+                }
+            } catch (InterruptedException e) {
+                break;
+            } catch (Throwable t) {
+                Log.w(TAG, "Unexpected error in offroad uploader loop: " + t.getMessage());
+                try {
+                    sleepInterruptibly(backoffMs);
+                } catch (InterruptedException ie) {
+                    break;
+                }
+                backoffMs = Math.min(backoffMs * 2L, MAX_BACKOFF_MS);
+            }
+        }
+        Log.i(TAG, "Stopped offroad Firebase Storage uploader");
+    }
+
+    private void sleepInterruptibly(long ms) throws InterruptedException {
+        long remaining = ms;
+        while (running && remaining > 0) {
+            long step = Math.min(remaining, 500L);
+            Thread.sleep(step);
+            remaining -= step;
+        }
+    }
+}

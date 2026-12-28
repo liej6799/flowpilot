@@ -1,6 +1,7 @@
 package ai.flow.android;
 
 import ai.flow.android.sensor.CameraHandler;
+import ai.flow.android.sensor.FirebaseLogUploader;
 import ai.flow.android.sensor.LogcatBridge;
 import ai.flow.android.sensor.OnroadManager;
 import ai.flow.android.sensor.PandaManager;
@@ -74,6 +75,7 @@ public class AndroidLauncher extends QtActivity {
     private static volatile boolean nativeEstimatorsLoaded = false;
     private static volatile boolean nativeLoggerLoaded = false;
     private LogcatBridge logcatBridge;
+    private FirebaseLogUploader firebaseUploader;
 
     private static native void nativeStartSensord(int rotation);
     private static native void nativeSetDisplayRotation(int rotation);
@@ -393,10 +395,14 @@ public class AndroidLauncher extends QtActivity {
                 // Start PandaManager (lightweight USB monitor)
                 pandaManager.start();
 
+                // Initialize Firebase Crashlytics + offroad Storage uploader (safe no-op without google-services.json)
+                firebaseUploader = new FirebaseLogUploader(appContext, params);
+
                 boolean cameraRunning = false;
                 boolean modelRunning = false;
                 boolean estimatorsRunning = false;
                 boolean loggingRunning = false;
+                boolean uploaderRunning = false;
                 int lastDisplayRotation = -1;
                 while (running) {
                     int displayRot = getCurrentDisplayRotation();
@@ -463,6 +469,15 @@ public class AndroidLauncher extends QtActivity {
                             nativeStopLoggerd();
                         }
                         loggingRunning = false;
+                    }
+
+                    // Run Firebase Storage uploader strictly offroad (like LegacyPilot's only_offroad uploader)
+                    if (!isOnroad && !uploaderRunning) {
+                        firebaseUploader.start();
+                        uploaderRunning = true;
+                    } else if (isOnroad && uploaderRunning) {
+                        firebaseUploader.stop();
+                        uploaderRunning = false;
                     }
 
                     if (isOnroad && !modelRunning) {
@@ -559,6 +574,12 @@ public class AndroidLauncher extends QtActivity {
     protected void onDestroy() {
         running = false;
         stopPhoneGps();
+        if (firebaseUploader != null) {
+            try {
+                firebaseUploader.stop();
+            } catch (Throwable ignored) {
+            }
+        }
         if (logcatBridge != null) {
             try {
                 logcatBridge.stop();

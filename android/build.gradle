@@ -129,6 +129,13 @@ dependencies {
     implementation "ch.acra:acra-limiter:$acraVersion"
 
     implementation "com.squareup.okhttp3:okhttp:4.10.0"
+
+    // Firebase Crashlytics (crashes/breadcrumbs) + Firebase Storage (offroad rlog/qlog upload)
+    // Activated automatically when android/google-services.json is present; safe no-op otherwise.
+    implementation platform('com.google.firebase:firebase-bom:33.5.1')
+    implementation 'com.google.firebase:firebase-crashlytics'
+    implementation 'com.google.firebase:firebase-storage'
+    implementation 'com.google.firebase:firebase-auth'
 }
 
 task prepareHybridModelAssets(type: Copy) {
@@ -196,4 +203,9 @@ task run(type: Exec) {
 
     def adb = path + "/platform-tools/adb"
     commandLine "$adb", 'shell', 'am', 'start', '-n', 'ai.flow.android/ai.flow.android.LoadingActivity'
+}
+
+if (file('google-services.json').exists()) {
+    apply plugin: 'com.google.gms.google-services'
+    apply plugin: 'com.google.firebase.crashlytics'
 }

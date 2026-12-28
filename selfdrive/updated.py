@@ -441,12 +441,35 @@ class Updater:
 
 
 def _make_ssl_context() -> ssl.SSLContext:
-  for capath in ("/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"):
-    if os.path.isdir(capath):
-      try:
-        return ssl.create_default_context(capath=capath)
-      except Exception:
-        pass
+  # Android names system CA files using OpenSSL's legacy MD5 subject_hash_old,
+  # whereas Python's OpenSSL 1.1 capath lookup expects SHA-1 subject_hash.
+  # Load the PEM certificates directly into memory via cadata instead of capath.
+  certs: List[str] = []
+  for cadir in ("/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"):
+    if not os.path.isdir(cadir):
+      continue
+    try:
+      for entry in os.listdir(cadir):
+        fpath = os.path.join(cadir, entry)
+        if not os.path.isfile(fpath):
+          continue
+        try:
+          with open(fpath, "r", encoding="ascii", errors="ignore") as f:
+            certs.extend(re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", f.read(), re.S))
+        except OSError:
+          continue
+    except OSError:
+      continue
+    if certs:
+      break
+
+  if certs:
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.check_hostname = True
+    ctx.load_verify_locations(cadata="\n".join(certs))
+    return ctx
+
   try:
     import certifi
     return ssl.create_default_context(cafile=certifi.where())
@@ -679,12 +702,16 @@ class AndroidUpdater:
     self.available_branches = branches
     self.latest_release = matched or (fallback if target == DEFAULT_RELEASE_BRANCH else None)
     if self.latest_release:
-      cloudlog.info(
-        f"android updater: latest={self.latest_release['tag_name']} "
+      msg = (
+        f"[updated] latest={self.latest_release['tag_name']} "
         f"newer={self.update_available} ready={self.update_ready}"
       )
+      print(msg, flush=True)
+      cloudlog.info(msg)
     else:
-      cloudlog.info(f"android updater: no APK releases found for branch {target}")
+      msg = f"[updated] no APK releases found for branch {target}"
+      print(msg, flush=True)
+      cloudlog.info(msg)
 
   def fetch_update(self) -> None:
     if not self.latest_release:
@@ -794,6 +821,7 @@ def main_android() -> None:
       update_failed_count = 0
       exception = None
     except Exception as e:
+      print(f"[updated] check/download failed: {e}", flush=True)
       cloudlog.warning(f"android updater check/download failed: {e}")
       exception = str(e)
 

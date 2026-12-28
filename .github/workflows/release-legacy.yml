@@ -216,12 +216,13 @@ jobs:
         id: meta
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           VERSION=$(python3 -c 'print(open("common/version.h").read().split("\"")[1].strip())')
           SHORT_SHA="${GITHUB_SHA:0:7}"
           DATE_STAMP=$(date -u +%Y%m%d%H%M)
           RELEASE_TAG="release-legacy-${DATE_STAMP}-${SHORT_SHA}"
-          VERSION_CODE=$((20000 + GITHUB_RUN_NUMBER))
+          VERSION_CODE=$((30000 + GITHUB_RUN_NUMBER))
 
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
@@ -232,6 +233,11 @@ jobs:
             KEYSTORE_FILE="$RUNNER_TEMP/release.keystore"
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
             echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+          fi
+
+          if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/google-services.json
+            echo "Configured android/google-services.json from repository secret"
           fi
 
       - name: Bootstrap p4a arm64-v8a Python/C++ recipes

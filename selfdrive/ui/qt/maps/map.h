@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 
 #include <QGeoCoordinate>
@@ -76,6 +77,10 @@ private:
   void clearRoute();
   void updateDestinationMarker();
   uint64_t route_rcv_frame = 0;
+#ifdef __ANDROID__
+  std::unique_ptr<SubMaster> gps_sm;
+  double last_raw_gps_t = 0.0;
+#endif
 
 private slots:
   void updateState(const UIState &s);

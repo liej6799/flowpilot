@@ -68,6 +68,8 @@ public class AndroidLauncher extends QtActivity {
     private Thread servicesThread;
     private LocationManager locationManager;
     private LocationListener gpsListener;
+    private LocationListener fallbackLocationListener;
+    private volatile long lastRealGpsMonoMs = 0L;
     private static volatile boolean nativeEstimatorsLoaded = false;
 
     private static native void nativeStartSensord(int rotation);
@@ -105,6 +107,20 @@ public class AndroidLauncher extends QtActivity {
         return Surface.ROTATION_90;
     }
 
+    private void publishAndroidLocation(Location loc) {
+        if (loc == null || !nativeEstimatorsLoaded) return;
+        float vAcc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasVerticalAccuracy()
+                ? loc.getVerticalAccuracyMeters() : 10.0f;
+        float sAcc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasSpeedAccuracy()
+                ? loc.getSpeedAccuracyMetersPerSecond() : 1.0f;
+        float bAcc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasBearingAccuracy()
+                ? loc.getBearingAccuracyDegrees() : 10.0f;
+        nativePublishGps(
+                loc.getLatitude(), loc.getLongitude(), loc.getAltitude(),
+                loc.getSpeed(), loc.getBearing(),
+                loc.getAccuracy(), vAcc, sAcc, bAcc, loc.getTime());
+    }
+
     @SuppressLint("MissingPermission")
     private void startPhoneGps() {
         if (!nativeEstimatorsLoaded) return;
@@ -122,16 +138,8 @@ public class AndroidLauncher extends QtActivity {
                     @Override
                     public void onLocationChanged(Location loc) {
                         if (loc == null) return;
-                        float vAcc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasVerticalAccuracy()
-                                ? loc.getVerticalAccuracyMeters() : 10.0f;
-                        float sAcc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasSpeedAccuracy()
-                                ? loc.getSpeedAccuracyMetersPerSecond() : 1.0f;
-                        float bAcc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasBearingAccuracy()
-                                ? loc.getBearingAccuracyDegrees() : 10.0f;
-                        nativePublishGps(
-                                loc.getLatitude(), loc.getLongitude(), loc.getAltitude(),
-                                loc.getSpeed(), loc.getBearing(),
-                                loc.getAccuracy(), vAcc, sAcc, bAcc, loc.getTime());
+                        lastRealGpsMonoMs = android.os.SystemClock.elapsedRealtime();
+                        publishAndroidLocation(loc);
                     }
                     @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
                     @Override public void onProviderEnabled(String provider) {}
@@ -142,13 +150,45 @@ public class AndroidLauncher extends QtActivity {
                             LocationManager.GPS_PROVIDER, 1000L, 0.0f, gpsListener, Looper.getMainLooper());
                     Log.i(TAG, "Subscribed to Android GPS_PROVIDER for locationd");
                 }
-                // Seed LastGPSPosition if unset so maps center on the user's real location immediately
-                if (params != null && !params.exists("LastGPSPosition")) {
-                    Location lastLoc = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-                    if (lastLoc == null) {
-                        lastLoc = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+
+                // Fallback to FUSED_PROVIDER (Android 12+) / NETWORK_PROVIDER when indoors without satellite lock
+                fallbackLocationListener = new LocationListener() {
+                    @Override
+                    public void onLocationChanged(Location loc) {
+                        if (loc == null) return;
+                        long nowMs = android.os.SystemClock.elapsedRealtime();
+                        if (nowMs - lastRealGpsMonoMs > 5000L) {
+                            publishAndroidLocation(loc);
+                        }
                     }
-                    if (lastLoc != null) {
+                    @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+                    @Override public void onProviderEnabled(String provider) {}
+                    @Override public void onProviderDisabled(String provider) {}
+                };
+                String fallbackProvider = null;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        && locationManager.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
+                    fallbackProvider = LocationManager.FUSED_PROVIDER;
+                } else if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    fallbackProvider = LocationManager.NETWORK_PROVIDER;
+                }
+                if (fallbackProvider != null) {
+                    locationManager.requestLocationUpdates(
+                            fallbackProvider, 2000L, 0.0f, fallbackLocationListener, Looper.getMainLooper());
+                    Log.i(TAG, "Subscribed to fallback " + fallbackProvider + " provider (used when GPS has no lock)");
+                }
+
+                // Publish recent last known location once immediately so maps lock right away
+                Location lastLoc = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+                if (lastLoc == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    lastLoc = locationManager.getLastKnownLocation(LocationManager.FUSED_PROVIDER);
+                }
+                if (lastLoc == null) {
+                    lastLoc = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+                }
+                if (lastLoc != null) {
+                    publishAndroidLocation(lastLoc);
+                    if (params != null && !params.exists("LastGPSPosition")) {
                         String posJson = String.format(java.util.Locale.US,
                                 "{\"latitude\":%.7f,\"longitude\":%.7f}",
                                 lastLoc.getLatitude(), lastLoc.getLongitude());
@@ -165,9 +205,15 @@ public class AndroidLauncher extends QtActivity {
     private void stopPhoneGps() {
         runOnUiThread(() -> {
             try {
-                if (locationManager != null && gpsListener != null) {
-                    locationManager.removeUpdates(gpsListener);
-                    gpsListener = null;
+                if (locationManager != null) {
+                    if (gpsListener != null) {
+                        locationManager.removeUpdates(gpsListener);
+                        gpsListener = null;
+                    }
+                    if (fallbackLocationListener != null) {
+                        locationManager.removeUpdates(fallbackLocationListener);
+                        fallbackLocationListener = null;
+                    }
                 }
             } catch (Throwable ignored) {
             }

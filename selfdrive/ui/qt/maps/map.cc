@@ -7,6 +7,7 @@
 
 #include <QDebug>
 
+#include "common/timing.h"
 #include "common/transformations/coordinates.hpp"
 #include "selfdrive/ui/qt/maps/map_helpers.h"
 #include "selfdrive/ui/qt/util.h"
@@ -47,6 +48,9 @@ MapWindow::MapWindow(const QMapboxGLSettings &settings) : m_settings(settings), 
   overlay_layout->addWidget(map_eta);
 
   last_position = coordinate_from_param("LastGPSPosition");
+#ifdef __ANDROID__
+  gps_sm = std::make_unique<SubMaster, const std::initializer_list<const char *>>({"gpsLocationExternal"});
+#endif
   grabGesture(Qt::GestureType::PinchGesture);
   qDebug() << "MapWindow initialized";
 }
@@ -197,6 +201,29 @@ void MapWindow::updateState(const UIState &s) {
     }
 #endif
   }
+
+#ifdef __ANDROID__
+  // Direct Android phone GPS fallback when locationd hasn't initialized yet (e.g. bench testing without CAN carState)
+  if (gps_sm) {
+    gps_sm->update(0);
+    if (gps_sm->updated("gpsLocationExternal")) {
+      auto gps = (*gps_sm)["gpsLocationExternal"].getGpsLocationExternal();
+      if ((gps.getFlags() % 2 == 1) && (std::abs(gps.getLatitude()) > 1e-5 || std::abs(gps.getLongitude()) > 1e-5)) {
+        last_raw_gps_t = seconds_since_boot();
+        if (!locationd_valid) {
+          last_position = QMapbox::Coordinate(gps.getLatitude(), gps.getLongitude());
+          if (gps.getSpeed() > 1.0f) {
+            last_bearing = gps.getBearingDeg();
+          }
+          velocity_filter.update(gps.getSpeed());
+        }
+      }
+    }
+    if (!locationd_valid && last_raw_gps_t > 0.0 && (seconds_since_boot() - last_raw_gps_t) < 15.0 && last_position) {
+      locationd_valid = true;
+    }
+  }
+#endif
 
   if (sm.updated("navRoute") && sm["navRoute"].getNavRoute().getCoordinates().size()) {
     auto nav_dest = coordinate_from_param("NavDestination");

@@ -656,6 +656,12 @@ class AndroidUpdater:
     with urllib.request.urlopen(req, timeout=20, context=self.ssl_ctx) as resp:
       releases = json.loads(resp.read().decode("utf-8"))
     self._has_internet = True
+    # GitHub's /releases list can order same-day tags lexicographically instead of chronologically;
+    # always sort by published_at/created_at descending so the truly newest release wins.
+    releases.sort(
+      key=lambda r: str(r.get("published_at") or r.get("created_at") or ""),
+      reverse=True,
+    )
 
     branches: List[str] = [DEFAULT_RELEASE_BRANCH]
     target = self.target_branch

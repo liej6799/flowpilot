@@ -219,7 +219,7 @@ jobs:
         run: |
           VERSION=$(python3 -c 'print(open("common/version.h").read().split("\"")[1].strip())')
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          DATE_STAMP=$(date -u +%Y%m%d)
+          DATE_STAMP=$(date -u +%Y%m%d%H%M)
           RELEASE_TAG="release-legacy-${DATE_STAMP}-${SHORT_SHA}"
           VERSION_CODE=$((20000 + GITHUB_RUN_NUMBER))
 

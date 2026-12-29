@@ -223,17 +223,21 @@ void MapSettings::searchDestination(const QString &favorite_label) {
   QUrlQuery q;
   auto last_pos = coordinate_from_param("LastGPSPosition");
   if (use_mapbox) {
-    url = QUrl(QString("https://api.mapbox.com/geocoding/v5/mapbox.places/%1.json").arg(QString::fromUtf8(QUrl::toPercentEncoding(query))));
+    // Use Mapbox Search Box API v1 (/forward) for full POI + address search (up to 10 results)
+    url = QUrl("https://api.mapbox.com/search/searchbox/v1/forward");
+    q.addQueryItem("q", query);
     q.addQueryItem("access_token", token);
-    q.addQueryItem("limit", "5");
+    q.addQueryItem("limit", "10");
     if (last_pos) {
       q.addQueryItem("proximity", QString("%1,%2").arg(last_pos->second, 0, 'f', 5).arg(last_pos->first, 0, 'f', 5));
+    } else {
+      q.addQueryItem("proximity", "ip");
     }
   } else {
     url = QUrl("https://nominatim.openstreetmap.org/search");
     q.addQueryItem("format", "json");
     q.addQueryItem("addressdetails", "1");
-    q.addQueryItem("limit", "5");
+    q.addQueryItem("limit", "8");
     q.addQueryItem("q", query);
     if (last_pos) {
       double d = 0.5;
@@ -254,7 +258,7 @@ void MapSettings::searchDestination(const QString &favorite_label) {
   QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, use_mapbox, favorite_label]() {
     reply->deleteLater();
     if (reply->error() != QNetworkReply::NoError) {
-      qWarning() << "Geocode request failed:" << reply->errorString();
+      qWarning() << "Search request failed:" << reply->errorString();
       ConfirmationDialog::alert(tr("Search failed: %1").arg(reply->errorString()), this);
       return;
     }
@@ -275,18 +279,52 @@ void MapSettings::handleGeocodeResponse(const QByteArray &data, bool is_mapbox, 
   if (is_mapbox) {
     for (const auto &v : doc.object()["features"].toArray()) {
       QJsonObject f = v.toObject();
-      QJsonArray center = f["center"].toArray();
-      if (center.size() < 2) continue;
-      QString place_name = f["text"].toString();
-      QString full_name = f["place_name"].toString();
-      QString details = full_name;
+      QJsonObject props = f["properties"].toObject();
+
+      // Prefer Search Box v1 road-snapped routable point when available; fall back to geometry.coordinates or v5 center
+      double lat = 0.0, lon = 0.0;
+      bool has_coords = false;
+      QJsonArray routable = props["coordinates"].toObject()["routable_points"].toArray();
+      if (!routable.isEmpty()) {
+        QJsonObject rp = routable[0].toObject();
+        if (rp.contains("latitude") && rp.contains("longitude")) {
+          lat = rp["latitude"].toDouble();
+          lon = rp["longitude"].toDouble();
+          has_coords = true;
+        }
+      }
+      if (!has_coords) {
+        QJsonArray geom_coords = f["geometry"].toObject()["coordinates"].toArray();
+        if (geom_coords.size() >= 2) {
+          lon = geom_coords[0].toDouble();
+          lat = geom_coords[1].toDouble();
+          has_coords = true;
+        } else {
+          QJsonArray center = f["center"].toArray();
+          if (center.size() >= 2) {
+            lon = center[0].toDouble();
+            lat = center[1].toDouble();
+            has_coords = true;
+          }
+        }
+      }
+      if (!has_coords) continue;
+
+      QString place_name = props["name"].toString();
+      if (place_name.isEmpty()) place_name = props["name_preferred"].toString();
+      if (place_name.isEmpty()) place_name = f["text"].toString();
+
+      QString details = props["full_address"].toString();
+      if (details.isEmpty()) details = props["place_formatted"].toString();
+      if (details.isEmpty()) details = f["place_name"].toString();
       if (details.startsWith(place_name + ", ")) {
         details = details.mid(place_name.length() + 2);
       }
+
       QJsonObject obj;
-      obj["latitude"] = center[1].toDouble();
-      obj["longitude"] = center[0].toDouble();
-      obj["place_name"] = place_name.isEmpty() ? full_name : place_name;
+      obj["latitude"] = lat;
+      obj["longitude"] = lon;
+      obj["place_name"] = place_name.isEmpty() ? details : place_name;
       obj["place_details"] = details;
       candidates.push_back(obj);
       labels.append(details.isEmpty() ? obj["place_name"].toString()

@@ -194,4 +194,4 @@ BO_ 563 ALVEZ_CMD: 8 XXX
  SG_ STEER_REQUEST : 11|1@0+ (1,0) [0|1] "" XXX
  SG_ CHECKSUM : 63|8@0+ (1,0) [0|255] "" XXX
 
-VAL_ 501 TRANSMISSION_STATE 1 "D" 2 "D" 3 "D" 4 "D" 5 "D" 6 "D" 7 "D" 13 "N" 14 "R" 15 "P";
+VAL_ 501 TRANSMISSION_STATE 1 "D" 2 "D" 3 "D" 4 "D" 5 "D" 6 "D" 7 "D" 8 "D" 9 "D" 10 "D" 13 "N" 14 "R" 15 "P";

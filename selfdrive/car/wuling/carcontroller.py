@@ -34,7 +34,6 @@ class CarController:
       lkas_enabled = CC.latActive
       acc_enabled = CC.longActive
       apply_stop = actuators.longControlState == LongCtrlState.stopping
-      apply_start = actuators.longControlState == LongCtrlState.starting
 
       if lkas_enabled:
         apply_angle = apply_std_steer_angle_limits(actuators.steeringAngleDeg, self.apply_angle_last, CS.out.vEgo, CarControllerParams)
@@ -45,38 +44,34 @@ class CarController:
 
       self.apply_angle_last = apply_angle
 
-      if acc_enabled:
-        accel = clip(actuators.accel, P.ACCEL_MIN, P.ACCEL_MAX)
-        if accel > 0.0 and not apply_stop:
-          apply_gas = int(round(interp(accel, P.GAS_LOOKUP_BP, P.GAS_LOOKUP_V)))
-          brake_value = P.MAX_BRAKE
-          brake_active = False
-        else:
-          apply_gas = P.MAX_ACC_REGEN
-          brake_value = int(round(interp(accel, P.BRAKE_LOOKUP_BP, P.BRAKE_LOOKUP_V)))
-          brake_active = apply_stop or (accel < P.BRAKE_ACTIVATE_ACCEL)
+      if not acc_enabled:
+        apply_gas = P.INACTIVE_REGEN
+        apply_brake = 0
       else:
-        apply_gas = P.MAX_ACC_REGEN
-        brake_value = P.MAX_BRAKE
-        brake_active = False
+        accel = clip(actuators.accel, P.ACCEL_MIN, P.ACCEL_MAX)
+        apply_gas = int(round(interp(accel, P.GAS_LOOKUP_BP, P.GAS_LOOKUP_V)))
+        apply_brake = int(round(interp(accel, P.BRAKE_LOOKUP_BP, P.BRAKE_LOOKUP_V)))
+        if apply_stop:
+          apply_gas = P.INACTIVE_REGEN
 
+      brake_active = apply_brake > 0
       self.apply_gas_norm = clip((apply_gas - P.MAX_ACC_REGEN) / float(P.MAX_GAS - P.MAX_ACC_REGEN), 0., 1.) if acc_enabled else 0.
-      self.apply_brake_norm = clip((P.MAX_BRAKE - brake_value) / float(P.MAX_BRAKE - 1), 0., 1.) if brake_active else 0.
+      self.apply_brake_norm = clip(apply_brake / float(P.MAX_BRAKE), 0., 1.) if brake_active else 0.
 
       idx = self.steer_counter
       self.steer_counter = (self.steer_counter + 1) % 4
 
       can_sends.append(wulingcan.create_steering_control(self.packer_pt, apply_angle, idx, lkas_enabled))
-      can_sends.append(wulingcan.create_brake_command(self.packer_pt, brake_active, idx, brake_value))
-      can_sends.append(wulingcan.create_gas_command(self.packer_pt, idx, acc_enabled, apply_start, apply_gas))
+      can_sends.append(wulingcan.create_brake_command(self.packer_pt, apply_brake, idx))
+      can_sends.append(wulingcan.create_gas_command(self.packer_pt, idx, acc_enabled, brake_active, apply_gas))
 
     if (self.frame % P.HUD_STEP) == 0:
       set_speed = int(round(hud_v_cruise * CV.MS_TO_KPH))
       idx = self.hud_counter
       self.hud_counter = (self.hud_counter + 1) % 4
       cc_enabled = CC.enabled
-      can_sends.append(wulingcan.create_acc_hud_control(self.packer_pt, idx, cc_enabled, set_speed))
-      can_sends.append(wulingcan.create_lkas_hud_control(self.packer_pt, idx, cc_enabled))
+      can_sends.append(wulingcan.create_acc_hud_control(self.packer_pt, idx, cc_enabled, set_speed, self.CP.carFingerprint))
+      can_sends.append(wulingcan.create_lkas_hud_control(self.packer_pt, idx, cc_enabled, self.CP.carFingerprint))
 
     new_actuators = actuators.copy()
     new_actuators.steeringAngleDeg = self.apply_angle_last

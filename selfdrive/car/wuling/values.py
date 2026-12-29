@@ -39,23 +39,24 @@ class CarControllerParams:
 
   ACCEL_MAX = 2.  # m/s^2
   ACCEL_MIN = -3.5  # m/s^2
-  BRAKE_ACTIVATE_ACCEL = -0.15  # m/s^2 threshold to engage hydraulic brake
 
   ACCEL_LOOKUP_BP = [0., 0., 2]
   ACCEL_LOOKUP_V = [0, 0, 100]
 
   def __init__(self, CP):
     self.ZERO_GAS = 1730  # Coasting
-    self.MAX_BRAKE = 255
+    self.MAX_BRAKE = 500  # 12-bit signed decel counts (matches GM EBCMFrictionBrakeCmd)
     self.MAX_GAS = 1954
     self.MAX_ACC_REGEN = 1696
-    self.INACTIVE_REGEN = 1404
+    self.INACTIVE_REGEN = 1696
 
-    self.GAS_LOOKUP_BP = [0., self.ACCEL_MAX]
-    self.GAS_LOOKUP_V = [self.ZERO_GAS, self.MAX_GAS]
+    # Match GM ICE longitudinal blending (small -0.1 m/s^2 engine-braking band before friction brake)
+    max_regen_acceleration = -0.1
+    self.GAS_LOOKUP_BP = [max_regen_acceleration, 0., self.ACCEL_MAX]
+    self.GAS_LOOKUP_V = [self.MAX_ACC_REGEN, self.ZERO_GAS, self.MAX_GAS]
 
-    self.BRAKE_LOOKUP_BP = [self.ACCEL_MIN, 0.]
-    self.BRAKE_LOOKUP_V = [1, self.MAX_BRAKE]
+    self.BRAKE_LOOKUP_BP = [self.ACCEL_MIN, max_regen_acceleration]
+    self.BRAKE_LOOKUP_V = [self.MAX_BRAKE, 0.]
 
 
 class CAR(StrEnum):

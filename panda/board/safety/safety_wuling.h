@@ -41,6 +41,7 @@ const LongitudinalLimits WULING_LONG_LIMITS = {
   .max_gas = 1954,
   .min_gas = 1696,
   .inactive_gas = 1696,
+  .max_brake = 500,
 };
 
 const CanMsg WULING_TX_MSGS[] = {
@@ -140,13 +141,13 @@ static bool wuling_tx_hook(const CANPacket_t *to_send) {
     }
   }
 
-  // BRAKE: block any brake command when longitudinal control is not allowed (0x260 BrakeCMD)
+  // BRAKE: 12-bit signed deceleration command in bytes 0..1 (matches GM EBCMFrictionBrakeCmd)
   if (addr == WULING_BRAKE_DATA) {
-    int brake_cmd = GET_BYTE(to_send, 0) & 0x3FU;
-    int brake_val = GET_BYTE(to_send, 1);
-    int brake_cmd_2 = GET_BYTE(to_send, 3);
-    bool brake_active = (brake_cmd != 0) || (brake_cmd_2 != 0) || (brake_val != 255);
-    if (!get_longitudinal_allowed() && brake_active) {
+    int brake = ((GET_BYTE(to_send, 0) & 0xFU) << 8) | GET_BYTE(to_send, 1);
+    brake = (0x1000 - brake) & 0xFFF;
+    bool brake_enable = GET_BYTE(to_send, 3) != 0U;
+    bool upper_bits_invalid = (GET_BYTE(to_send, 0) & 0x30U) != 0U;
+    if (longitudinal_brake_checks(brake, WULING_LONG_LIMITS) || (!get_longitudinal_allowed() && brake_enable) || upper_bits_invalid) {
       tx = false;
     }
   }

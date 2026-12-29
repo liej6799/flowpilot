@@ -297,6 +297,7 @@ class RouteEngine:
     if lang is not None:
       lang = lang.replace('main_', '')
 
+    self._refresh_mapbox_token()
     params = {
       'access_token': self.mapbox_token,
       'annotations': 'maxspeed',
@@ -320,15 +321,28 @@ class RouteEngine:
       (destination.longitude, destination.latitude)
     ]
     params['waypoints'] = f'0;{len(coords)-1}'
+    # Snap off-road pins (e.g. inside malls, parking lots, parks, compounds) to nearest valid road segment
+    params['radiuses'] = ';'.join(['unlimited'] * len(coords))
+    params['approaches'] = ';'.join(['unrestricted'] * len(coords))
     if self.last_bearing is not None:
       params['bearings'] = f"{(self.last_bearing + 360) % 360:.0f},90" + (';'*(len(coords)-1))
 
     coords_str = ';'.join([f'{lon},{lat}' for lon, lat in coords])
-    self._refresh_mapbox_token()
     try:
       if self.mapbox_token:
         url = self.mapbox_host + '/directions/v5/mapbox/driving-traffic/' + coords_str
-        r = _http_get_json(url, params=params, timeout=10, ssl_ctx=self.ssl_ctx)
+        try:
+          r = _http_get_json(url, params=params, timeout=10, ssl_ctx=self.ssl_ctx)
+        except Exception:
+          # Retry without bearing constraint if parked/facing away from nearest road segment
+          if 'bearings' in params:
+            params.pop('bearings', None)
+            r = _http_get_json(url, params=params, timeout=10, ssl_ctx=self.ssl_ctx)
+          else:
+            raise
+        if not r.get('routes') and 'bearings' in params:
+          params.pop('bearings', None)
+          r = _http_get_json(url, params=params, timeout=10, ssl_ctx=self.ssl_ctx)
         if len(r.get('routes', [])):
           self.route = r['routes'][0]['legs'][0]['steps']
           self.route_geometry = []
@@ -366,6 +380,7 @@ class RouteEngine:
           'geometries': 'geojson',
           'steps': 'true',
           'alternatives': 'false',
+          'radiuses': ';'.join(['unlimited'] * len(coords)),
         }
         if self.last_bearing is not None:
           osrm_params['bearings'] = f"{(self.last_bearing + 360) % 360:.0f},90" + (';' * (len(coords) - 1))

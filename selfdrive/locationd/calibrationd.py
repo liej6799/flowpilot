@@ -263,6 +263,8 @@ def calibrationd_thread(sm: Optional[messaging.SubMaster] = None, pm: Optional[m
   if pm is None:
     pm = messaging.PubMaster(['liveCalibration'])
 
+  params = Params()
+  params.remove("ResetCalibration")
   calibrator = Calibrator(param_put=True)
 
   while 1:
@@ -270,6 +272,16 @@ def calibrationd_thread(sm: Optional[messaging.SubMaster] = None, pm: Optional[m
     sm.update(timeout)
 
     calibrator.not_car = sm['carParams'].notCar
+
+    if sm.frame % 5 == 0 and params.get_bool("ResetCalibration"):
+      params.remove("ResetCalibration")
+      params.remove("CalibrationParams")
+      calibrator.reset()
+      calibrator.cal_status = log.LiveCalibrationData.Status.uncalibrated
+      calibrator.update_status()
+      calibrator.send_data(pm)
+      cloudlog.warning("Manual calibration reset requested onroad")
+      continue
 
     if sm.updated['cameraOdometry']:
       calibrator.handle_v_ego(sm['carState'].vEgo)

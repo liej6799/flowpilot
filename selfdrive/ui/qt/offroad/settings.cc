@@ -240,10 +240,19 @@ DevicePanel::DevicePanel(SettingsWindow *parent) : ListWidget(parent) {
 
   auto resetCalibBtn = new ButtonControl(tr("Reset Calibration"), tr("RESET"), "");
   connect(resetCalibBtn, &ButtonControl::showDescriptionEvent, this, &DevicePanel::updateCalibDescription);
-  connect(resetCalibBtn, &ButtonControl::clicked, [&]() {
+  connect(resetCalibBtn, &ButtonControl::clicked, [this]() {
+    if (uiState()->engaged()) {
+      ConfirmationDialog::alert(tr("Disengage to Reset Calibration"), this);
+      return;
+    }
     if (ConfirmationDialog::confirm(tr("Are you sure you want to reset calibration?"), tr("Reset"), this)) {
-      params.remove("CalibrationParams");
-      params.remove("LiveTorqueParameters");
+      if (!uiState()->engaged()) {
+        params.remove("CalibrationParams");
+        params.remove("LiveTorqueParameters");
+        if (uiState()->scene.started) {
+          params.putBool("ResetCalibration", true);
+        }
+      }
     }
   });
   addItem(resetCalibBtn);
@@ -290,7 +299,7 @@ DevicePanel::DevicePanel(SettingsWindow *parent) : ListWidget(parent) {
 
   QObject::connect(uiState(), &UIState::offroadTransition, [=](bool offroad) {
     for (auto btn : findChildren<ButtonControl *>()) {
-      btn->setEnabled(offroad);
+      btn->setEnabled(offroad || btn == resetCalibBtn);
     }
   });
 

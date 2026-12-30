@@ -1,1 +1,1 @@
-#define COMMA_VERSION "0.9.5.7"
+#define COMMA_VERSION "0.9.5.8"

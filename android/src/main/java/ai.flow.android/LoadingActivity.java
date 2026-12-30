@@ -46,11 +46,23 @@ public class LoadingActivity extends AppCompatActivity {
             Manifest.permission.VIBRATE);
 
     public boolean bootComplete = false;
+    public static volatile boolean bootCompleted = false;
 
     /** Called when the activity is first created. */
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+
+        // If already booted (e.g. USB_DEVICE_ATTACHED while AndroidLauncher is active),
+        // wake ServicePandad immediately and return without showing the loading screen.
+        if (bootCompleted) {
+            ai.flow.flowy.ServicePandad.start(getApplicationContext());
+            Intent launcherIntent = new Intent(getApplicationContext(), AndroidLauncher.class);
+            launcherIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(launcherIntent);
+            finish();
+            return;
+        }
 
         supportRequestWindowFeature(Window.FEATURE_NO_TITLE);
         Window window = getWindow();
@@ -112,8 +124,12 @@ public class LoadingActivity extends AppCompatActivity {
                     params.blockTillExists("F3");
                 } catch (InterruptedException ignored) {}
                 bootComplete = true;
+                bootCompleted = true;
 
                 Intent intent = new Intent(getApplicationContext(), AndroidLauncher.class);
+                if (getIntent() != null && getIntent().getExtras() != null) {
+                    intent.putExtras(getIntent().getExtras());
+                }
                 startActivity(intent);
 
                 // destroy current activity

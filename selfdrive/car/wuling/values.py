@@ -32,10 +32,13 @@ class CarControllerParams:
   STEER_THRESHOLD = 60
   HUD_MULTIPLIER = 0.685
 
-  # Angle limits at 50 Hz (STEER_STEP = 2), matching stock 50 Hz angle cars (Tesla)
-  ANGLE_RATE_LIMIT_UP = AngleRateLimit(speed_bp=[0., 5., 15.], angle_v=[10., 1.6, .3])
-  ANGLE_RATE_LIMIT_DOWN = AngleRateLimit(speed_bp=[0., 5., 15.], angle_v=[10., 7.0, .8])
-  MAX_ANGLE_DELTA = 20.  # deg around measured steeringAngleDeg to protect EPS
+  # Angle limits at 50 Hz (STEER_STEP = 2) tuned softer at low speed to match stock EPS feel
+  # while staying well inside Panda safety_wuling.h rate limits.
+  ANGLE_RATE_LIMIT_UP = AngleRateLimit(speed_bp=[0., 5., 15.], angle_v=[3.0, 1.2, .3])
+  ANGLE_RATE_LIMIT_DOWN = AngleRateLimit(speed_bp=[0., 5., 15.], angle_v=[4.0, 2.5, .8])
+  MAX_ANGLE_DELTA = 10.  # deg around measured steeringAngleDeg (caps EPS angle-PID stiffness)
+  STEER_DRIVER_TORQUE_START = 30.  # start smoothly yielding to driver hands above this torque
+  STEER_DRIVER_TORQUE_FULL = 95.   # fully yield angle target toward measured wheel angle
 
   ACCEL_MAX = 2.  # m/s^2
   ACCEL_MIN = -3.5  # m/s^2

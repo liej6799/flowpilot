@@ -225,6 +225,11 @@ int PandaUsbHandle::control_write(uint8_t bRequest, uint16_t wValue, uint16_t wI
   std::lock_guard lk(hw_lock);
   do {
     err = libusb_control_transfer(dev_handle, bmRequestType, bRequest, wValue, wIndex, NULL, 0, timeout);
+    if (bRequest == 0xd8) {
+      // Soft reset disconnects USB immediately; do not retry
+      connected = false;
+      break;
+    }
     if (err < 0) handle_usb_issue(err, __func__);
   } while (err < 0 && connected);
 

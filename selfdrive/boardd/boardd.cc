@@ -846,10 +846,40 @@ void boardd_main_thread(int fd) {
   if (!do_exit) {
     LOGW("connected to panda fd %d", fd);
 
+    // If Panda was already connected to a running car before the app opened,
+    // stale CAN IRQ rate faults (e.g. FAULT_INTERRUPT_RATE_CAN_1) freeze CAN RX
+    // until a soft reset. Reset once (only when uptime > 5s to avoid loops) so
+    // ServicePandad reconnects cleanly with active CAN IRQs.
+    auto initial_health = pandas[0]->get_state();
+    if (initial_health) {
+      BOARDD_ALOGI("initial panda health: uptime=%u V=%umV ign_line=%u ign_can=%u harness=%u safety=%u pwr_save=%u faults=0x%08x rx_ovf=%u",
+                   initial_health->uptime_pkt, initial_health->voltage_pkt,
+                   initial_health->ignition_line_pkt, initial_health->ignition_can_pkt,
+                   initial_health->car_harness_status_pkt, initial_health->safety_mode_pkt,
+                   initial_health->power_save_enabled_pkt, initial_health->faults_pkt,
+                   initial_health->rx_buffer_overflow_pkt);
+      if (initial_health->faults_pkt != 0U && initial_health->uptime_pkt > 5U) {
+        BOARDD_ALOGW("Panda has active faults (0x%08x) on connect; soft-resetting Panda (0xd8) to clear",
+                     initial_health->faults_pkt);
+        pandas[0]->reset();
+        delete pandas[0];
+        BOARDD_ALOGI("boardd exited after Panda fault reset for fd %d", fd);
+        return;
+      }
+      pandas[0]->send_heartbeat(false);
+      if (initial_health->power_save_enabled_pkt &&
+          (initial_health->ignition_line_pkt || initial_health->ignition_can_pkt)) {
+        pandas[0]->set_power_saving(false);
+        pandas[0]->can_reset_communications();
+      }
+    }
+
     std::vector<std::thread> threads;
 
-    // On Android USB connect, assert ignition so connecting Panda transitions openpilot onroad
-    const bool spoof_started = true;
+    // Use real Panda ignition (ignitionLine || ignitionCan) unless STARTED env is explicitly set,
+    // so disconnecting/reconnecting the car cable cleanly transitions offroad -> onroad and
+    // auto-fingerprints the car controller without getting stuck on mock/car-unrecognized.
+    const bool spoof_started = getenv("STARTED") != nullptr;
     BOARDD_ALOGI("starting boardd threads (spoof_started=%d)", spoof_started ? 1 : 0);
     threads.emplace_back(panda_state_thread, pandas, spoof_started);
     threads.emplace_back(peripheral_control_thread, pandas[0], getenv("NO_FAN_CONTROL") != nullptr);

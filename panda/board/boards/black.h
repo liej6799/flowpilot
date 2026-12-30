@@ -160,11 +160,10 @@ void black_init(void) {
   // Turn on GPS load switch.
   black_set_gps_load_switch(true);
 
-  // Turn on USB load switch.
-  black_set_usb_load_switch(true);
-
-  // Set right power mode
-  black_set_usb_power_mode(USB_POWER_CDP);
+  // Keep USB load switch off (CLIENT mode) until USB host enumerates, so Android OTG phones
+  // can negotiate Host mode even when Black Panda is already powered by the running car.
+  // main.c promotes to USB_POWER_CDP once usb_enumerated && check_started().
+  black_set_usb_power_mode(USB_POWER_CLIENT);
 
   // Initialize harness
   harness_init();

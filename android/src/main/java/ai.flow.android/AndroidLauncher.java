@@ -313,6 +313,21 @@ public class AndroidLauncher extends QtActivity {
     @SuppressLint("HardwareIds")
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // If Android launched AndroidLauncher directly (e.g. via USB_DEVICE_ATTACHED
+        // before the app was opened, or after process death), route through LoadingActivity
+        // first so Python assets and ServiceManager (manager/thermald/controlsd) are started.
+        if (!LoadingActivity.bootCompleted) {
+            super.onCreate(savedInstanceState);
+            Intent bootIntent = new Intent(getApplicationContext(), LoadingActivity.class);
+            if (getIntent() != null && getIntent().getExtras() != null) {
+                bootIntent.putExtras(getIntent().getExtras());
+            }
+            bootIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            startActivity(bootIntent);
+            finish();
+            return;
+        }
+
         appContext = getApplicationContext();
 
         // Set environment variables from intent extras

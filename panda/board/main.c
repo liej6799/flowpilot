@@ -304,9 +304,12 @@ void tick_handler(void) {
           fan_set_power(enabled ? 50U : 0U);
         }
 
-        // enter CDP mode when car starts to ensure we are charging a turned off EON
-        if (check_started() && ((usb_power_mode != USB_POWER_CDP) || !usb_enumerated)) {
+        // Enter CDP mode when car is started and USB host has enumerated (keeps Android OTG
+        // negotiation working when Panda is already powered by the car before phone connects)
+        if (check_started() && usb_enumerated && (usb_power_mode != USB_POWER_CDP)) {
           current_board->set_usb_power_mode(USB_POWER_CDP);
+        } else if (!usb_enumerated && (usb_power_mode != USB_POWER_CLIENT)) {
+          current_board->set_usb_power_mode(USB_POWER_CLIENT);
         }
       }
 

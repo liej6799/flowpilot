@@ -36,9 +36,19 @@ class CarController:
       apply_stop = actuators.longControlState == LongCtrlState.stopping
 
       if lkas_enabled:
-        apply_angle = apply_std_steer_angle_limits(actuators.steeringAngleDeg, self.apply_angle_last, CS.out.vEgo, CarControllerParams)
-        # Bound commanded angle around measured steering angle to protect EPS (matching Tesla)
-        apply_angle = clip(apply_angle, CS.out.steeringAngleDeg - P.MAX_ANGLE_DELTA, CS.out.steeringAngleDeg + P.MAX_ANGLE_DELTA)
+        # Smoothly yield angle target toward measured wheel angle when driver applies torque
+        # (similar to Nissan ProPilot / Toyota LTA), then enforce rate limits last so every frame
+        # is guaranteed to pass Panda safety_wuling.h rate checks.
+        driver_yield = clip(
+          (abs(CS.out.steeringTorque) - P.STEER_DRIVER_TORQUE_START) /
+          (P.STEER_DRIVER_TORQUE_FULL - P.STEER_DRIVER_TORQUE_START),
+          0., 1.
+        )
+        allowed_delta = P.MAX_ANGLE_DELTA * (1. - driver_yield)
+        target_angle = clip(actuators.steeringAngleDeg,
+                            CS.out.steeringAngleDeg - allowed_delta,
+                            CS.out.steeringAngleDeg + allowed_delta)
+        apply_angle = apply_std_steer_angle_limits(target_angle, self.apply_angle_last, CS.out.vEgo, CarControllerParams)
       else:
         apply_angle = CS.out.steeringAngleDeg
 

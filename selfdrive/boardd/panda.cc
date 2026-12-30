@@ -298,6 +298,10 @@ void Panda::can_reset_communications() {
   handle->control_write(0xc0, 0, 0);
 }
 
+void Panda::reset() {
+  handle->control_write(0xd8, 0, 0, 500);
+}
+
 bool Panda::unpack_can_buffer(uint8_t *data, uint32_t &size, std::vector<can_frame> &out_vec) {
   int pos = 0;
 

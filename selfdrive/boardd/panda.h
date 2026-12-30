@@ -85,6 +85,7 @@ public:
   void can_send(capnp::List<cereal::CanData>::Reader can_data_list);
   bool can_receive(std::vector<can_frame>& out_vec);
   void can_reset_communications();
+  void reset();
   #ifdef QCOM
   void set_usb_power_mode(cereal::PeripheralState::UsbPowerMode power_mode);
   void set_pigeon_baud(int baud);

@@ -37,8 +37,15 @@ class CarControllerParams:
   ANGLE_RATE_LIMIT_UP = AngleRateLimit(speed_bp=[0., 5., 15.], angle_v=[3.0, 1.2, .3])
   ANGLE_RATE_LIMIT_DOWN = AngleRateLimit(speed_bp=[0., 5., 15.], angle_v=[4.0, 2.5, .8])
   MAX_ANGLE_DELTA = 10.  # deg around measured steeringAngleDeg (caps EPS angle-PID stiffness)
-  STEER_DRIVER_TORQUE_START = 30.  # start smoothly yielding to driver hands above this torque
+  STEER_DRIVER_TORQUE_START = 50.  # start smoothly yielding to driver hands above this torque
   STEER_DRIVER_TORQUE_FULL = 95.   # fully yield angle target toward measured wheel angle
+
+  # Stock Alvez 0x225 ACTIVE_2 (0..100%) EPS torque/stiffness gain ramp at 50 Hz:
+  # - Ramps up +1.25%/frame (~1.6 s) on engage or after driver override release
+  # - Ramps down -6.25%/frame (~0.32 s) during driver override (steeringPressed)
+  STEER_GAIN_MAX = 100.
+  STEER_GAIN_UP_RATE = 1.25
+  STEER_GAIN_DOWN_RATE = 6.25
 
   ACCEL_MAX = 2.  # m/s^2
   ACCEL_MIN = -3.5  # m/s^2

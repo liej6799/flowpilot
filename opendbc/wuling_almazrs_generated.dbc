@@ -127,7 +127,10 @@ BO_ 549 STEERING_LKA: 8 XXX
 
 BO_ 883 LkasHud: 8 K20_ECM
  SG_ LKAS_STATE : 10|1@0+ (1,0) [0|1] "" NEO
+ SG_ LKAS_STATE_2 : 11|1@0+ (1,0) [0|1] "" NEO
+ SG_ LKAS_LANE_ICON : 16|1@0+ (1,0) [0|1] "" NEO
  SG_ LKA_ACTIVE : 1|1@0+ (1,0) [0|1] "" NEO
+ SG_ LKAS_ACTIVE_2 : 2|1@0+ (1,0) [0|1] "" NEO
  SG_ COUNTER : 7|2@0+ (1,0) [0|3] "" XXX
  SG_ CHECKSUM : 63|8@0+ (1,0) [0|255] "" XXX
  SG_ ALWAYS_108 : 39|8@0+ (1,0) [0|255] "" XXX

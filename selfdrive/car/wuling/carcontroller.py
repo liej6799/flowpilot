@@ -13,6 +13,7 @@ class CarController:
   def __init__(self, dbc_name, CP, VM):
     self.CP = CP
     self.apply_angle_last = 0.
+    self.steer_gain = 0.
     self.apply_gas_norm = 0.
     self.apply_brake_norm = 0.
     self.frame = 0
@@ -36,20 +37,30 @@ class CarController:
       apply_stop = actuators.longControlState == LongCtrlState.stopping
 
       if lkas_enabled:
-        # Smoothly yield angle target toward measured wheel angle when driver applies torque
-        # (similar to Nissan ProPilot / Toyota LTA), then enforce rate limits last so every frame
-        # is guaranteed to pass Panda safety_wuling.h rate checks.
+        # Stock-matched 0x225 ACTIVE_2 (0..100%) EPS torque gain ramp + driver-torque yielding:
+        # - On engage or override release: smoothly ramp ACTIVE_2 up (+1.25%/frame, ~1.6 s)
+        # - On driver override (CS.out.steeringPressed): keep STEER_LOCK=1 and ramp ACTIVE_2
+        #   down (-6.25%/frame, ~0.32 s) while yielding angle target toward measured wheel angle.
+        # Rate limits are enforced last so every frame passes Panda safety_wuling.h checks.
         driver_yield = clip(
           (abs(CS.out.steeringTorque) - P.STEER_DRIVER_TORQUE_START) /
           (P.STEER_DRIVER_TORQUE_FULL - P.STEER_DRIVER_TORQUE_START),
           0., 1.
         )
-        allowed_delta = P.MAX_ANGLE_DELTA * (1. - driver_yield)
+        if CS.out.steeringPressed:
+          self.steer_gain = max(0., self.steer_gain - P.STEER_GAIN_DOWN_RATE)
+          override_scale = min(1. - driver_yield, self.steer_gain / P.STEER_GAIN_MAX)
+        else:
+          self.steer_gain = min(P.STEER_GAIN_MAX, self.steer_gain + P.STEER_GAIN_UP_RATE)
+          override_scale = 1. - driver_yield
+
+        allowed_delta = P.MAX_ANGLE_DELTA * override_scale
         target_angle = clip(actuators.steeringAngleDeg,
                             CS.out.steeringAngleDeg - allowed_delta,
                             CS.out.steeringAngleDeg + allowed_delta)
         apply_angle = apply_std_steer_angle_limits(target_angle, self.apply_angle_last, CS.out.vEgo, CarControllerParams)
       else:
+        self.steer_gain = 0.
         apply_angle = CS.out.steeringAngleDeg
 
       self.apply_angle_last = apply_angle
@@ -71,7 +82,7 @@ class CarController:
       idx = self.steer_counter
       self.steer_counter = (self.steer_counter + 1) % 4
 
-      can_sends.append(wulingcan.create_steering_control(self.packer_pt, apply_angle, idx, lkas_enabled))
+      can_sends.append(wulingcan.create_steering_control(self.packer_pt, apply_angle, idx, lkas_enabled, self.steer_gain))
       can_sends.append(wulingcan.create_brake_command(self.packer_pt, apply_brake, idx))
       can_sends.append(wulingcan.create_gas_command(self.packer_pt, idx, acc_enabled, brake_active, apply_gas))
 
@@ -81,7 +92,7 @@ class CarController:
       self.hud_counter = (self.hud_counter + 1) % 4
       cc_enabled = CC.enabled
       can_sends.append(wulingcan.create_acc_hud_control(self.packer_pt, idx, cc_enabled, set_speed, self.CP.carFingerprint))
-      can_sends.append(wulingcan.create_lkas_hud_control(self.packer_pt, idx, cc_enabled, self.CP.carFingerprint))
+      can_sends.append(wulingcan.create_lkas_hud_control(self.packer_pt, idx, cc_enabled, CC.latActive, self.CP.carFingerprint))
 
     new_actuators = actuators.copy()
     new_actuators.steeringAngleDeg = self.apply_angle_last

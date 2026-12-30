@@ -8,10 +8,13 @@ def wuling_checksum(dat):
   return sum(dat) & 0xFF
 
 
-def create_steering_control(packer, apply_steer, idx, steer_req):
+def create_steering_control(packer, apply_steer, idx, steer_req, active_gain=0x64):
+  # Stock Alvez 0x225 uses ACTIVE_2 (byte[2], 0..100 / 0x00..0x64) as a smooth EPS torque gain ramp.
+  # Panda safety_wuling.h requires ACTIVE_2 == 0 whenever STEER_LOCK == 0.
+  active_2 = int(round(max(0, min(0x64, active_gain)))) if steer_req else 0
   values = {
     "ACTIVE": 0x64,  # Always active
-    "ACTIVE_2": 0x64 if steer_req else 0,
+    "ACTIVE_2": active_2,
     "STEER_LOCK": 1 if steer_req else 0,
     "COUNTER": idx & 0x3,
     "STEER_ANGLE_CMD": -apply_steer,
@@ -83,10 +86,19 @@ def create_acc_hud_control(packer, idx, acc_req, target_speed_kph, car_fingerpri
   return packer.make_can_msg("ASCMActiveCruiseControlStatus", 0, values)
 
 
-def create_lkas_hud_control(packer, idx, acc_req, car_fingerprint=None):
+def create_lkas_hud_control(packer, idx, acc_req, lat_active=False, car_fingerprint=None):
+  # Match stock Wuling Alvez 0x373 HUD states:
+  # - Off:                  00 00 00 00 a4 00 00
+  # - Standby (ACC on):     02 00 00 00 a4 00 00
+  # - Active ICA/LKAS:      06 0c 01 00 a4 00 00 (green steering wheel + green lanes)
+  alvez_lat_active = (car_fingerprint == CAR.ALVEZ) and lat_active
   values = {
     "ALWAYS_108": 0xa4 if car_fingerprint == CAR.ALVEZ else 108,
-    "LKA_ACTIVE": 1 if acc_req else 0,
+    "LKA_ACTIVE": 1 if (acc_req or alvez_lat_active) else 0,
+    "LKAS_ACTIVE_2": 1 if alvez_lat_active else 0,
+    "LKAS_STATE": 1 if alvez_lat_active else 0,
+    "LKAS_STATE_2": 1 if alvez_lat_active else 0,
+    "LKAS_LANE_ICON": 1 if alvez_lat_active else 0,
     "COUNTER": idx & 0x3,
   }
 

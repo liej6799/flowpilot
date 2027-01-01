@@ -13,7 +13,13 @@
 #include <libusb/libusb.h>
 
 
+#ifdef __ANDROID__
+// Use a bounded USB transfer timeout on Android so unplugging or calling nativeStop()
+// never blocks libusb_control_transfer / libusb_bulk_transfer indefinitely.
+#define TIMEOUT 250
+#else
 #define TIMEOUT 0
+#endif
 #define SPI_BUF_SIZE 2048
 
 
@@ -24,6 +30,7 @@ public:
   PandaCommsHandle(int fd) {}
   virtual ~PandaCommsHandle() {}
   virtual void cleanup() = 0;
+  void disconnect() { connected = false; }
 
   std::string hw_serial;
   std::atomic<bool> connected = true;

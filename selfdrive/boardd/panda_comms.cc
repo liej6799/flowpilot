@@ -211,6 +211,14 @@ void PandaUsbHandle::handle_usb_issue(int err, const char func[]) {
     LOGE("lost connection");
     connected = false;
   }
+#ifdef __ANDROID__
+  else if (err == LIBUSB_ERROR_IO || err == LIBUSB_ERROR_ACCESS ||
+           err == LIBUSB_ERROR_NOT_FOUND || err == LIBUSB_ERROR_OTHER) {
+    PANDA_ALOGW("USB fatal error %d (%s) in %s; marking Panda disconnected",
+                err, libusb_strerror((enum libusb_error)err), func);
+    connected = false;
+  }
+#endif
   // TODO: check other errors, is simply retrying okay?
 }
 
@@ -223,6 +231,7 @@ int PandaUsbHandle::control_write(uint8_t bRequest, uint16_t wValue, uint16_t wI
   }
 
   std::lock_guard lk(hw_lock);
+  int retries = 0;
   do {
     err = libusb_control_transfer(dev_handle, bmRequestType, bRequest, wValue, wIndex, NULL, 0, timeout);
     if (bRequest == 0xd8) {
@@ -230,8 +239,24 @@ int PandaUsbHandle::control_write(uint8_t bRequest, uint16_t wValue, uint16_t wI
       connected = false;
       break;
     }
-    if (err < 0) handle_usb_issue(err, __func__);
-  } while (err < 0 && connected);
+    if (err < 0) {
+#ifdef __ANDROID__
+      if (err == LIBUSB_ERROR_PIPE) {
+        handle_usb_issue(err, __func__);
+        break;
+      }
+#endif
+      handle_usb_issue(err, __func__);
+    }
+  } while (err < 0 && connected && ++retries < 3);
+
+#ifdef __ANDROID__
+  if (err < 0 && err != LIBUSB_ERROR_PIPE && connected) {
+    PANDA_ALOGW("control_write(0x%02x) failed after %d attempts (%d: %s); marking disconnected",
+                bRequest, retries, err, libusb_strerror((enum libusb_error)err));
+    connected = false;
+  }
+#endif
 
   return err;
 }
@@ -245,10 +270,27 @@ int PandaUsbHandle::control_read(uint8_t bRequest, uint16_t wValue, uint16_t wIn
   }
 
   std::lock_guard lk(hw_lock);
+  int retries = 0;
   do {
     err = libusb_control_transfer(dev_handle, bmRequestType, bRequest, wValue, wIndex, data, wLength, timeout);
-    if (err < 0) handle_usb_issue(err, __func__);
-  } while (err < 0 && connected);
+    if (err < 0) {
+#ifdef __ANDROID__
+      if (err == LIBUSB_ERROR_PIPE) {
+        handle_usb_issue(err, __func__);
+        break;
+      }
+#endif
+      handle_usb_issue(err, __func__);
+    }
+  } while (err < 0 && connected && ++retries < 3);
+
+#ifdef __ANDROID__
+  if (err < 0 && err != LIBUSB_ERROR_PIPE && connected) {
+    PANDA_ALOGW("control_read(0x%02x) failed after %d attempts (%d: %s); marking disconnected",
+                bRequest, retries, err, libusb_strerror((enum libusb_error)err));
+    connected = false;
+  }
+#endif
 
   return err;
 }
@@ -262,6 +304,7 @@ int PandaUsbHandle::bulk_write(unsigned char endpoint, unsigned char* data, int 
   }
 
   std::lock_guard lk(hw_lock);
+  int retries = 0;
   do {
     // Try sending can messages. If the receive buffer on the panda is full it will NAK
     // and libusb will try again. After 5ms, it will time out. We will drop the messages.
@@ -273,7 +316,7 @@ int PandaUsbHandle::bulk_write(unsigned char endpoint, unsigned char* data, int 
     } else if (err != 0 || length != transferred) {
       handle_usb_issue(err, __func__);
     }
-  } while (err != 0 && connected);
+  } while (err != 0 && connected && ++retries < 3);
 
   return transferred;
 }
@@ -288,6 +331,7 @@ int PandaUsbHandle::bulk_read(unsigned char endpoint, unsigned char* data, int l
 
   std::lock_guard lk(hw_lock);
 
+  int retries = 0;
   do {
     err = libusb_bulk_transfer(dev_handle, endpoint, data, length, &transferred, timeout);
 
@@ -300,7 +344,7 @@ int PandaUsbHandle::bulk_read(unsigned char endpoint, unsigned char* data, int l
       handle_usb_issue(err, __func__);
     }
 
-  } while (err != 0 && connected);
+  } while (err != 0 && connected && ++retries < 3);
 
   return transferred;
 }

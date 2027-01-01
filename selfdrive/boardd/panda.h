@@ -56,6 +56,7 @@ public:
 
   bool connected();
   bool comms_healthy();
+  void disconnect();
   std::string hw_serial();
 
   // Static functions

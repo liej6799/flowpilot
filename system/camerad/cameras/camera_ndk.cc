@@ -88,9 +88,18 @@ public:
   bool start(const std::string &requested_id, int width, int height, int target_fps) {
     std::lock_guard<std::mutex> lock(lifecycle_mtx_);
     if (running_) {
-      return true;
+      if (is_running()) {
+        return true;
+      }
+      ALOGW("NDK Camera2 lost or stalled; cleaning up before restart");
+      stopping_.store(true, std::memory_order_release);
+      cleanup_locked();
+      stop_model_worker_locked();
+      running_ = false;
+      running_atomic_.store(false, std::memory_order_release);
     }
 
+    device_lost_.store(false, std::memory_order_release);
     stopping_.store(false, std::memory_order_release);
 
     if (!pm_) {
@@ -274,18 +283,43 @@ public:
     cam_fps_frames_ = 0;
     target_fps_ = (target_fps > 0) ? target_fps : 20;
     next_emit_ns_ = 0;
+    start_time_ms_.store((int64_t)cam_fps_t0_ms_, std::memory_order_relaxed);
+    last_frame_ms_.store(0, std::memory_order_relaxed);
     running_ = true;
+    running_atomic_.store(true, std::memory_order_release);
     ALOGI("NDK Camera2 started: id=%s %dx%d target=%dfps fx=%.1f fy=%.1f cx=%.1f cy=%.1f",
           camera_id.c_str(), width, height, target_fps, cam_fx_, cam_fy_, cam_cx_, cam_cy_);
+    return true;
+  }
+
+  bool is_running() const {
+    if (!running_atomic_.load(std::memory_order_acquire) ||
+        device_lost_.load(std::memory_order_acquire)) {
+      return false;
+    }
+    int64_t ref_ms = last_frame_ms_.load(std::memory_order_relaxed);
+    if (ref_ms == 0) {
+      ref_ms = start_time_ms_.load(std::memory_order_relaxed);
+    }
+    if (ref_ms > 0) {
+      int64_t now_ms = (int64_t)millis_since_boot();
+      if (now_ms - ref_ms > 5000) {
+        return false;
+      }
+    }
     return true;
   }
 
   void stop() {
     std::lock_guard<std::mutex> lock(lifecycle_mtx_);
     stopping_.store(true, std::memory_order_release);
+    running_atomic_.store(false, std::memory_order_release);
+    device_lost_.store(false, std::memory_order_release);
     cleanup_locked();
     stop_model_worker_locked();
     running_ = false;
+    last_frame_ms_.store(0, std::memory_order_relaxed);
+    start_time_ms_.store(0, std::memory_order_relaxed);
     ALOGI("NDK Camera2 stopped");
   }
 
@@ -692,12 +726,22 @@ private:
     }
   }
 
-  static void on_device_disconnected_cb(void *, ACameraDevice *) {
-    ALOGW("NDK camera device disconnected");
+  static void on_device_disconnected_cb(void *context, ACameraDevice *) {
+    ALOGW("NDK camera device disconnected (evicted by Android/other app)");
+    auto *self = static_cast<NdkCamera *>(context);
+    if (self && !self->stopping_.load(std::memory_order_acquire)) {
+      self->device_lost_.store(true, std::memory_order_release);
+      self->stopping_.store(true, std::memory_order_release);
+    }
   }
 
-  static void on_device_error_cb(void *, ACameraDevice *, int error) {
+  static void on_device_error_cb(void *context, ACameraDevice *, int error) {
     ALOGE("NDK camera device error: %d", error);
+    auto *self = static_cast<NdkCamera *>(context);
+    if (self && !self->stopping_.load(std::memory_order_acquire)) {
+      self->device_lost_.store(true, std::memory_order_release);
+      self->stopping_.store(true, std::memory_order_release);
+    }
   }
 
   static void on_session_closed_cb(void *, ACameraCaptureSession *) {}
@@ -987,6 +1031,7 @@ private:
       }
 
       cam_fps_frames_++;
+      last_frame_ms_.store((int64_t)millis_since_boot(), std::memory_order_relaxed);
       if (cam_fps_frames_ >= 100) {
         double now_ms = millis_since_boot();
         double dt_s = std::max(0.001, (now_ms - cam_fps_t0_ms_) / 1000.0);
@@ -1005,6 +1050,10 @@ private:
   std::mutex lifecycle_mtx_;
   std::mutex frame_mtx_;
   std::atomic<bool> stopping_{true};
+  std::atomic<bool> running_atomic_{false};
+  std::atomic<bool> device_lost_{false};
+  std::atomic<int64_t> start_time_ms_{0};
+  std::atomic<int64_t> last_frame_ms_{0};
   std::atomic<bool> model_enabled_{false};
   std::atomic<int> display_rotation_{1};
   std::atomic<int> sensor_orientation_{90};
@@ -1070,6 +1119,11 @@ Java_ai_flow_android_sensor_CameraHandler_nativeStart(
     }
   }
   return camera_instance().start(camera_id, width, height, target_fps) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_ai_flow_android_sensor_CameraHandler_nativeIsRunning(JNIEnv *, jclass) {
+  return camera_instance().is_running() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL

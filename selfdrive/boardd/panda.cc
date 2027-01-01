@@ -67,6 +67,12 @@ bool Panda::comms_healthy() {
   return handle->comms_healthy;
 }
 
+void Panda::disconnect() {
+  if (handle) {
+    handle->disconnect();
+  }
+}
+
 std::string Panda::hw_serial() {
   return handle->hw_serial;
 }

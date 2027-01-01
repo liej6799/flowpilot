@@ -67,6 +67,7 @@ public class AndroidLauncher extends QtActivity {
     private Launcher launcher;
     private ModelExecutor modelExecutor;
     private volatile boolean running = true;
+    private volatile boolean activityVisible = false;
     private Thread servicesThread;
     private LocationManager locationManager;
     private LocationListener gpsListener;
@@ -426,6 +427,7 @@ public class AndroidLauncher extends QtActivity {
                 boolean estimatorsRunning = false;
                 boolean loggingRunning = false;
                 boolean uploaderRunning = false;
+                long lastCameraRetryMs = 0L;
                 int lastDisplayRotation = -1;
                 while (running) {
                     int displayRot = getCurrentDisplayRotation();
@@ -439,15 +441,34 @@ public class AndroidLauncher extends QtActivity {
 
                     boolean isOnroad = params.existsAndCompare("IsOnroad", true);
                     boolean isDriverView = params.existsAndCompare("IsDriverViewEnabled", true);
-                    boolean needCamera = isOnroad || isDriverView;
+                    // Only hold Android Camera2 while the activity is in the foreground; releasing
+                    // cleanly on background lets the user use other apps/Camera without conflicts,
+                    // and checking cameraManager.isRunning() automatically recovers from eviction.
+                    boolean needCamera = activityVisible && (isOnroad || isDriverView);
 
-                    if (needCamera && !cameraRunning) {
-                        cameraManager.setDisplayRotation(displayRot);
-                        cameraManager.start();
-                        cameraRunning = true;
-                    } else if (!needCamera && cameraRunning) {
+                    if (cameraRunning && !cameraManager.isRunning()) {
+                        Log.w(TAG, "Camera stopped/evicted unexpectedly; tearing down for clean recovery");
+                        cameraManager.setModelEnabled(false);
                         cameraManager.stop();
                         cameraRunning = false;
+                        lastCameraRetryMs = 0L;
+                    }
+
+                    if (needCamera && !cameraRunning) {
+                        long nowMs = android.os.SystemClock.elapsedRealtime();
+                        if (nowMs - lastCameraRetryMs >= 800L) {
+                            lastCameraRetryMs = nowMs;
+                            cameraManager.setDisplayRotation(displayRot);
+                            cameraRunning = cameraManager.startCamera();
+                            if (cameraRunning && modelRunning) {
+                                cameraManager.setModelEnabled(true);
+                            }
+                        }
+                    } else if (!needCamera && cameraRunning) {
+                        cameraManager.setModelEnabled(false);
+                        cameraManager.stop();
+                        cameraRunning = false;
+                        lastCameraRetryMs = 0L;
                     }
 
                     if (isOnroad && !estimatorsRunning) {
@@ -509,7 +530,9 @@ public class AndroidLauncher extends QtActivity {
                         }
                         onroadManager.start();
                         modelExecutor.start();
-                        cameraManager.setModelEnabled(true);
+                        if (cameraRunning) {
+                            cameraManager.setModelEnabled(true);
+                        }
                         modelRunning = true;
                     } else if (!isOnroad && modelRunning) {
                         cameraManager.setModelEnabled(false);
@@ -586,16 +609,54 @@ public class AndroidLauncher extends QtActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        activityVisible = true;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        activityVisible = true;
+        applyFullscreenFlags();
+        // Ensure ServicePandad is alive and scans for any connected Panda when returning
+        // from background/normal phone usage (Android 12+ may stop idle background services).
+        Context ctx = appContext != null ? appContext : getApplicationContext();
+        if (ctx != null) {
+            ai.flow.flowy.ServicePandad.start(ctx);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        activityVisible = false;
+        super.onStop();
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (intent != null && UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(intent.getAction())) {
-            ai.flow.flowy.ServicePandad.start(appContext != null ? appContext : getApplicationContext());
+            android.hardware.usb.UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+            Context ctx = appContext != null ? appContext : getApplicationContext();
+            if (ctx != null) {
+                ai.flow.flowy.ServicePandad.start(ctx, device);
+            }
         }
     }
 
     @Override
     protected void onDestroy() {
+        activityVisible = false;
         running = false;
+        if (servicesThread != null) {
+            servicesThread.interrupt();
+            try {
+                servicesThread.join(1500);
+            } catch (InterruptedException ignored) {
+            }
+            servicesThread = null;
+        }
         stopPhoneGps();
         if (firebaseUploader != null) {
             try {

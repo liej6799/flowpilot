@@ -35,6 +35,8 @@ public class NativeModelExecutor extends ModelExecutor {
     private static native boolean nativeInit(
             String modelDir, float focalX, float focalY, float cx, float cy);
 
+    private static native void nativeReset();
+
     private static native void nativeDispose();
 
     public NativeModelExecutor(Application app) {
@@ -135,6 +137,9 @@ public class NativeModelExecutor extends ModelExecutor {
 
     @Override
     public void start() {
+        if (initialized) {
+            nativeReset();
+        }
         stopped = false;
     }
 

@@ -19,6 +19,8 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class ServicePandad extends Service {
 
@@ -31,6 +33,11 @@ public class ServicePandad extends Service {
     private static final int MAX_BOOTSTUB_FLASH_ATTEMPTS = 2;
 
     private final Object usbLock = new Object();
+    private final ExecutorService usbExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "PandaUsbControl");
+        t.setDaemon(true);
+        return t;
+    });
     private boolean receiverRegistered = false;
     private volatile boolean serviceRunning = false;
     private boolean pandaFlashLoaded = false;
@@ -90,40 +97,53 @@ public class ServicePandad extends Service {
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            String action = intent.getAction();
+            final String action = intent.getAction();
+            final UsbDevice usbDevice = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
+            final boolean permGranted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
             Log.i(TAG, "USB intent received: " + action);
 
             if (UsbManager.ACTION_USB_DEVICE_ATTACHED.equals(action)) {
-                UsbDevice usbDevice = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
                 if (isPandaDevice(usbDevice)) {
-                    pendingPermissionDevice = null;
-                    handlePandaDevice(usbDevice);
+                    usbExecutor.execute(() -> {
+                        pendingPermissionDevice = null;
+                        // If a stale session is still bound to an old device path, tear it down first.
+                        synchronized (usbLock) {
+                            if (activeDevice != null &&
+                                    !activeDevice.getDeviceName().equals(usbDevice.getDeviceName())) {
+                                Log.i(TAG, "Stopping stale Panda " + activeDevice.getDeviceName()
+                                        + " before attaching " + usbDevice.getDeviceName());
+                                stopActivePandaLocked();
+                            }
+                        }
+                        handlePandaDevice(usbDevice);
+                    });
                 }
             } else if (UsbManager.ACTION_USB_DEVICE_DETACHED.equals(action)) {
-                UsbDevice usbDevice = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
-                synchronized (usbLock) {
-                    if (usbDevice != null && activeDevice != null &&
-                            usbDevice.getDeviceName().equals(activeDevice.getDeviceName())) {
-                        Log.i(TAG, "Panda detached: " + usbDevice.getDeviceName());
-                        stopActivePandaLocked();
+                usbExecutor.execute(() -> {
+                    synchronized (usbLock) {
+                        if (usbDevice != null && activeDevice != null &&
+                                usbDevice.getDeviceName().equals(activeDevice.getDeviceName())) {
+                            Log.i(TAG, "Panda detached: " + usbDevice.getDeviceName());
+                            stopActivePandaLocked();
+                        }
+                        if (usbDevice != null && usbDevice.getDeviceName().equals(pendingPermissionDevice)) {
+                            pendingPermissionDevice = null;
+                        }
+                        // Only reset bootstub retry counter if user physically unplugged (>4s after last flash)
+                        if (System.currentTimeMillis() - lastFlashAttemptMs > 4000L) {
+                            bootstubFlashAttempts = 0;
+                        }
                     }
-                    if (usbDevice != null && usbDevice.getDeviceName().equals(pendingPermissionDevice)) {
-                        pendingPermissionDevice = null;
-                    }
-                    // Only reset bootstub retry counter if user physically unplugged (>4s after last flash)
-                    if (System.currentTimeMillis() - lastFlashAttemptMs > 4000L) {
-                        bootstubFlashAttempts = 0;
-                    }
-                }
+                });
             } else if (ACTION_USB_PERMISSION.equals(action)) {
-                UsbDevice device = intent.getParcelableExtra(UsbManager.EXTRA_DEVICE);
-                boolean granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false);
-                pendingPermissionDevice = null;
-                if (granted && isPandaDevice(device)) {
-                    openAndStartPanda(device);
-                } else {
-                    Log.w(TAG, "USB permission denied or invalid device: " + device);
-                }
+                usbExecutor.execute(() -> {
+                    pendingPermissionDevice = null;
+                    if (permGranted && isPandaDevice(usbDevice)) {
+                        openAndStartPanda(usbDevice);
+                    } else {
+                        Log.w(TAG, "USB permission denied or invalid device: " + usbDevice);
+                    }
+                });
             }
         }
     };
@@ -269,9 +289,13 @@ public class ServicePandad extends Service {
         Thread t = pandaThread;
         if (t != null && t.isAlive()) {
             try {
-                t.join(1500);
+                t.join(4000);
             } catch (InterruptedException ignored) {
             }
+        }
+        if (t != null && t.isAlive()) {
+            Log.w(TAG, "BoarddPanda thread still exiting after 4000ms; keeping lock discipline until it exits");
+            return;
         }
         if (activeConnection != null) {
             try {
@@ -282,6 +306,29 @@ public class ServicePandad extends Service {
         }
         activeDevice = null;
         pandaThread = null;
+    }
+
+    private void checkActivePandaStillAttached() {
+        UsbManager manager = (UsbManager) getSystemService(Context.USB_SERVICE);
+        if (manager == null) {
+            return;
+        }
+        String activeName;
+        synchronized (usbLock) {
+            if (activeDevice == null || pandaThread == null || !pandaThread.isAlive()) {
+                return;
+            }
+            activeName = activeDevice.getDeviceName();
+        }
+        HashMap<String, UsbDevice> deviceList = manager.getDeviceList();
+        if (!deviceList.containsKey(activeName)) {
+            Log.w(TAG, "Active Panda " + activeName + " missing from UsbManager device list (missed detach); stopping cleanly");
+            synchronized (usbLock) {
+                if (activeDevice != null && activeName.equals(activeDevice.getDeviceName())) {
+                    stopActivePandaLocked();
+                }
+            }
+        }
     }
 
     private void scanConnectedPandas() {
@@ -346,7 +393,9 @@ public class ServicePandad extends Service {
                         synchronized (usbLock) {
                             connected = (pandaThread != null && pandaThread.isAlive());
                         }
-                        if (!connected) {
+                        if (connected) {
+                            checkActivePandaStillAttached();
+                        } else {
                             scanConnectedPandas();
                         }
                         Thread.sleep(1500);
@@ -358,16 +407,47 @@ public class ServicePandad extends Service {
                 }
             }, "PandaUsbWatcher");
             usbWatcherThread.start();
-        } else {
-            scanConnectedPandas();
         }
+
+        final UsbDevice attachedDevice = (intent != null)
+                ? intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+                : null;
+        usbExecutor.execute(() -> {
+            if (isPandaDevice(attachedDevice)) {
+                pendingPermissionDevice = null;
+                synchronized (usbLock) {
+                    if (activeDevice != null &&
+                            !activeDevice.getDeviceName().equals(attachedDevice.getDeviceName())) {
+                        stopActivePandaLocked();
+                    }
+                }
+                handlePandaDevice(attachedDevice);
+            } else {
+                checkActivePandaStillAttached();
+                scanConnectedPandas();
+            }
+        });
 
         return START_STICKY;
     }
 
     public static void start(Context ctx) {
-        Intent serviceIntent = new Intent(ctx, ServicePandad.class);
-        ctx.startService(serviceIntent);
+        start(ctx, null);
+    }
+
+    public static void start(Context ctx, UsbDevice device) {
+        if (ctx == null) {
+            return;
+        }
+        try {
+            Intent serviceIntent = new Intent(ctx, ServicePandad.class);
+            if (device != null) {
+                serviceIntent.putExtra(UsbManager.EXTRA_DEVICE, device);
+            }
+            ctx.startService(serviceIntent);
+        } catch (IllegalStateException e) {
+            Log.w(TAG, "Unable to start ServicePandad from background: " + e.getMessage());
+        }
     }
 
     @Override
@@ -377,6 +457,7 @@ public class ServicePandad extends Service {
             usbWatcherThread.interrupt();
             usbWatcherThread = null;
         }
+        usbExecutor.shutdownNow();
         synchronized (usbLock) {
             stopActivePandaLocked();
         }

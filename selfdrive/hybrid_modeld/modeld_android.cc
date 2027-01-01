@@ -331,6 +331,24 @@ float android_modeld_eval_planes(
 }
 
 JNIEXPORT void JNICALL
+Java_ai_flow_android_vision_NativeModelExecutor_nativeReset(JNIEnv *, jclass) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  if (g_ctx == nullptr) {
+    return;
+  }
+  g_ctx->model.output.fill(0.0f);
+#ifdef DESIRE
+  std::memset(g_ctx->model.prev_desire, 0, sizeof(g_ctx->model.prev_desire));
+  std::memset(g_ctx->model.pulse_desire, 0, sizeof(g_ctx->model.pulse_desire));
+#endif
+  g_ctx->frame_dropped_filter.reset(0.0f);
+  g_ctx->last_frame_id = 0;
+  g_ctx->run_count = 0;
+  g_ctx->desire = 0;
+  ALOGI("Reset C++ LegacyPilot hybrid_modeld recurrent/frame-drop state for new trip");
+}
+
+JNIEXPORT void JNICALL
 Java_ai_flow_android_vision_NativeModelExecutor_nativeDispose(JNIEnv *, jclass) {
   std::lock_guard<std::mutex> lock(g_mutex);
   if (g_ctx == nullptr) {

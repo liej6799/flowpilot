@@ -7,6 +7,8 @@ import ai.flow.openpilot.ServiceManager;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.hardware.usb.UsbDevice;
+import android.hardware.usb.UsbManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -54,10 +56,19 @@ public class LoadingActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
 
         // If already booted (e.g. USB_DEVICE_ATTACHED while AndroidLauncher is active),
-        // wake ServicePandad immediately and return without showing the loading screen.
+        // wake ServicePandad immediately with the attached device and return without showing the loading screen.
         if (bootCompleted) {
-            ai.flow.flowy.ServicePandad.start(getApplicationContext());
+            UsbDevice usbDevice = getIntent() != null
+                    ? getIntent().getParcelableExtra(UsbManager.EXTRA_DEVICE)
+                    : null;
+            ai.flow.flowy.ServicePandad.start(getApplicationContext(), usbDevice);
             Intent launcherIntent = new Intent(getApplicationContext(), AndroidLauncher.class);
+            if (getIntent() != null && getIntent().getAction() != null) {
+                launcherIntent.setAction(getIntent().getAction());
+            }
+            if (usbDevice != null) {
+                launcherIntent.putExtra(UsbManager.EXTRA_DEVICE, usbDevice);
+            }
             launcherIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
             startActivity(launcherIntent);
             finish();

@@ -29,6 +29,7 @@ public class CameraHandler implements SensorInterface {
     public final int H = Camera.frameSize[1];
 
     private static native boolean nativeStart(String cameraId, int width, int height, int targetFps);
+    private static native boolean nativeIsRunning();
     private static native void nativeStop();
     private static native void nativeSetModelEnabled(boolean enabled);
     private static native void nativeSetDisplayRotation(int rotation);
@@ -38,16 +39,26 @@ public class CameraHandler implements SensorInterface {
         this.context = context;
     }
 
-    @Override
-    public void start() {
+    public boolean startCamera() {
         if (ActivityCompat.checkSelfPermission(context, Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "CAMERA permission not granted; skipping NDK camera start");
-            return;
+            return false;
         }
-        if (!nativeStart(DEFAULT_CAMERA_ID, W, H, TARGET_FPS)) {
+        boolean ok = nativeStart(DEFAULT_CAMERA_ID, W, H, TARGET_FPS);
+        if (!ok) {
             Log.e(TAG, "Failed to start NDK Camera2 (" + W + "x" + H + " @ " + TARGET_FPS + "fps)");
         }
+        return ok;
+    }
+
+    @Override
+    public void start() {
+        startCamera();
+    }
+
+    public boolean isRunning() {
+        return nativeIsRunning();
     }
 
     public void setModelEnabled(boolean enabled) {

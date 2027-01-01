@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <thread>
 
 #include "cereal/gen/cpp/car.capnp.h"
@@ -820,22 +821,65 @@ void boardd_main_thread(std::vector<std::string> serials) {
   }
 }
 
+static std::mutex g_boardd_lifecycle_mtx;
+static std::mutex g_active_pandas_mtx;
+static std::vector<Panda *> g_active_pandas;
+
+static void publish_disconnected_panda_state() {
+  try {
+    PubMaster pm({"pandaStates", "peripheralState"});
+    for (int i = 0; i < 2; i++) {
+      {
+        MessageBuilder msg;
+        auto evt = msg.initEvent();
+        auto pss = evt.initPandaStates(1);
+        pss[0].setPandaType(cereal::PandaState::PandaType::UNKNOWN);
+        pss[0].setIgnitionLine(false);
+        pss[0].setIgnitionCan(false);
+        pss[0].setHarnessStatus(cereal::PandaState::HarnessStatus::NOT_CONNECTED);
+        pm.send("pandaStates", msg);
+      }
+      {
+        MessageBuilder msg;
+        auto evt = msg.initEvent();
+        auto ps = evt.initPeripheralState();
+        ps.setPandaType(cereal::PandaState::PandaType::UNKNOWN);
+        pm.send("peripheralState", msg);
+      }
+      if (i == 0) {
+        util::sleep_for(50);
+      }
+    }
+    BOARDD_ALOGI("Published disconnected pandaStates/peripheralState for clean offroad transition");
+  } catch (...) {
+  }
+}
+
 void boardd_main_exit() {
   do_exit = true;
+  std::lock_guard<std::mutex> lk(g_active_pandas_mtx);
+  for (Panda *p : g_active_pandas) {
+    if (p) {
+      p->disconnect();
+    }
+  }
 }
 
 void boardd_main_thread(int fd) {
+  std::lock_guard<std::mutex> lifecycle_lk(g_boardd_lifecycle_mtx);
   ignition = false;
   do_exit = false;
   BOARDD_ALOGI("launching boardd on fd %d", fd);
   LOGW("launching boardd on fd %d", fd);
 
   std::vector<Panda *> pandas;
-  while (!do_exit) {
+  int connect_attempts = 0;
+  while (!do_exit && connect_attempts < 5) {
+    connect_attempts++;
     Panda *p = connect(fd, 0);
     if (!p) {
-      BOARDD_ALOGW("connect(fd=%d) failed, retrying...", fd);
-      util::sleep_for(500);
+      BOARDD_ALOGW("connect(fd=%d) failed (attempt %d/5), retrying...", fd, connect_attempts);
+      util::sleep_for(300);
       continue;
     }
     BOARDD_ALOGI("connected to panda fd=%d hw_type=%d serial=%s", fd, (int)p->hw_type, p->hw_serial().c_str());
@@ -843,7 +887,11 @@ void boardd_main_thread(int fd) {
     break;
   }
 
-  if (!do_exit) {
+  if (!do_exit && !pandas.empty()) {
+    {
+      std::lock_guard<std::mutex> lk(g_active_pandas_mtx);
+      g_active_pandas = pandas;
+    }
     LOGW("connected to panda fd %d", fd);
 
     // If Panda was already connected to a running car before the app opened,
@@ -862,7 +910,12 @@ void boardd_main_thread(int fd) {
         BOARDD_ALOGW("Panda has active faults (0x%08x) on connect; soft-resetting Panda (0xd8) to clear",
                      initial_health->faults_pkt);
         pandas[0]->reset();
+        {
+          std::lock_guard<std::mutex> lk(g_active_pandas_mtx);
+          g_active_pandas.clear();
+        }
         delete pandas[0];
+        publish_disconnected_panda_state();
         BOARDD_ALOGI("boardd exited after Panda fault reset for fd %d", fd);
         return;
       }
@@ -893,8 +946,14 @@ void boardd_main_thread(int fd) {
     for (auto &t : threads) t.join();
   }
 
+  {
+    std::lock_guard<std::mutex> lk(g_active_pandas_mtx);
+    g_active_pandas.clear();
+  }
   for (Panda *panda : pandas) {
     delete panda;
   }
+  ignition = false;
+  publish_disconnected_panda_state();
   BOARDD_ALOGI("boardd exited for fd %d", fd);
 }
